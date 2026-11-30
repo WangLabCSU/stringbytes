@@ -3,14 +3,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::impls::impl_string_bytes;
-use crate::{sealed, FromUtf8Error, StringBytes, Utf8Error};
+use crate::{FromUtf8Error, Sealed, Token, Utf8Error};
 
 // str is unsized, so consuming conversions use owning pointer receivers.
 impl_string_bytes!(
     /// Borrows UTF-8 text without validating it again.
     ///
     /// Checked string conversions always succeed, and
-    /// [`to_string_lossy`](StringBytes::to_string_lossy) returns a borrowed string.
+    /// [`to_string_lossy`](crate::StringBytes::to_string_lossy) returns a borrowed string.
     /// Owned results copy the text when using a reference,
     /// [`Rc<str>`](Rc), or [`Arc<str>`](Arc).
     /// [`Box<str>`] transfers its allocation when consumed into bytes or a string.
@@ -38,41 +38,43 @@ impl_string_bytes!(
         fn to_string_lossy(&self) -> Cow<'_, str> {
             Cow::Borrowed(self)
         }
-
-        /// Converts the boxed string into bytes, reusing its allocation.
-        #[inline]
-        fn box_into_bytes(self: Box<Self>) -> Vec<u8> {
-            <[u8]>::into_vec(self.into_boxed_bytes())
-        }
-
-        /// Converts the boxed string into a [`String`] without reallocating or
-        /// checking UTF-8 again.
-        #[inline]
-        fn box_into_string(self: Box<Self>) -> Result<String, FromUtf8Error<Box<Self>>> {
-            // String::from takes over the Box's allocation.
-            Ok(String::from(self))
-        }
-
-        // Rc<str> and Arc<str> store reference counts alongside the bytes.
-        // Their allocations cannot be transferred to String, so these
-        // conversions copy even when only one strong reference remains.
-        /// Copies the shared string without checking UTF-8.
-        ///
-        /// The allocation is not reused, even with only one strong owner.
-        #[inline]
-        fn rc_into_string(self: Rc<Self>) -> Result<String, FromUtf8Error<Rc<Self>>> {
-            Ok(String::from(&*self))
-        }
-
-        /// Copies the shared string without checking UTF-8.
-        ///
-        /// The allocation is not reused, even with only one strong owner.
-        #[inline]
-        fn arc_into_string(self: Arc<Self>) -> Result<String, FromUtf8Error<Arc<Self>>> {
-            Ok(String::from(&*self))
-        }
     }
 );
+
+impl Sealed for str {
+    /// Converts the boxed string into bytes, reusing its allocation.
+    #[inline]
+    fn box_into_bytes(self: Box<Self>, _: Token) -> Vec<u8> {
+        <[u8]>::into_vec(self.into_boxed_bytes())
+    }
+
+    /// Converts the boxed string into a [`String`] without reallocating or
+    /// checking UTF-8 again.
+    #[inline]
+    fn box_into_string(self: Box<Self>, _: Token) -> Result<String, FromUtf8Error<Box<Self>>> {
+        // String::from takes over the Box's allocation.
+        Ok(String::from(self))
+    }
+
+    // Rc<str> and Arc<str> store reference counts alongside the bytes.
+    // Their allocations cannot be transferred to String, so these
+    // conversions copy even when only one strong reference remains.
+    /// Copies the shared string without checking UTF-8.
+    ///
+    /// The allocation is not reused, even with only one strong owner.
+    #[inline]
+    fn rc_into_string(self: Rc<Self>, _: Token) -> Result<String, FromUtf8Error<Rc<Self>>> {
+        Ok(String::from(&*self))
+    }
+
+    /// Copies the shared string without checking UTF-8.
+    ///
+    /// The allocation is not reused, even with only one strong owner.
+    #[inline]
+    fn arc_into_string(self: Arc<Self>, _: Token) -> Result<String, FromUtf8Error<Arc<Self>>> {
+        Ok(String::from(&*self))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -80,7 +82,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_str_exposes_stable_contents() {
@@ -203,7 +205,7 @@ mod tests {
             let storage: Box<str> = Box::<str>::from(expected);
             let address = StringBytes::as_bytes(&storage).as_ptr();
             let capacity = expected.len();
-            let value = <str as StringBytes>::box_into_bytes(storage);
+            let value = <str as Sealed>::box_into_bytes(storage, Token);
             assert_eq!(value, expected.as_bytes());
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -218,7 +220,7 @@ mod tests {
             let storage: Box<str> = Box::<str>::from(expected);
             let address = StringBytes::as_bytes(&storage).as_ptr();
             let capacity = expected.len();
-            let value = <str as StringBytes>::box_into_string(storage).unwrap();
+            let value = <str as Sealed>::box_into_string(storage, Token).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -231,7 +233,7 @@ mod tests {
     fn rc_into_string_unique_str_copies() {
         let storage = Rc::<str>::from("étext");
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::rc_into_string(storage).unwrap();
+        let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
     }
@@ -241,7 +243,7 @@ mod tests {
         let storage = Rc::<str>::from("étext");
         let other = Rc::clone(&storage);
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::rc_into_string(storage).unwrap();
+        let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
         assert_eq!(&*other, "étext");
@@ -251,7 +253,7 @@ mod tests {
     fn arc_into_string_unique_str_copies() {
         let storage = Arc::<str>::from("étext");
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
     }
@@ -261,7 +263,7 @@ mod tests {
         let storage = Arc::<str>::from("étext");
         let other = Arc::clone(&storage);
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
         assert_eq!(&*other, "étext");

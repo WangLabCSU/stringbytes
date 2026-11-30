@@ -1,14 +1,10 @@
-use std::rc::Rc;
-use std::sync::Arc;
-
-use crate::impls::{impl_pointer_conversions_for_sized, impl_string_bytes};
-use crate::{sealed, StringBytes};
+use crate::impls::{impl_sealed_for_sized, impl_string_bytes};
 
 impl_string_bytes!(
     /// Uses the vector's initialized bytes, excluding spare capacity.
     ///
-    /// [`into_bytes`](StringBytes::into_bytes) returns the vector unchanged.
-    /// [`try_into_string`](StringBytes::try_into_string) validates UTF-8 and
+    /// [`into_bytes`](crate::StringBytes::into_bytes) returns the vector unchanged.
+    /// [`try_into_string`](crate::StringBytes::try_into_string) validates UTF-8 and
     /// keeps the buffer and capacity, including when conversion returns an error.
     /// Checked borrowing and copying conversions also validate UTF-8.
     Vec<u8> {
@@ -23,10 +19,10 @@ impl_string_bytes!(
         fn into_bytes(self) -> Vec<u8> {
             self
         }
-
-        impl_pointer_conversions_for_sized!();
     }
 );
+
+impl_sealed_for_sized!(Vec<u8>);
 
 #[cfg(test)]
 mod tests {
@@ -34,7 +30,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_vec_exposes_stable_contents() {
@@ -433,7 +429,7 @@ mod tests {
         let storage: Box<Vec<u8>> = Box::new(vec![b't', b'e', b'x', b't']);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -446,7 +442,7 @@ mod tests {
         let storage: Rc<Vec<u8>> = Rc::new(vec![b't', b'e', b'x', b't']);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::rc_into_bytes(storage);
+        let value = Sealed::rc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -459,7 +455,7 @@ mod tests {
         let storage: Arc<Vec<u8>> = Arc::new(vec![b't', b'e', b'x', b't']);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::arc_into_bytes(storage);
+        let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -472,7 +468,7 @@ mod tests {
         let storage: Box<Vec<u8>> = Box::new(vec![b't', b'e', b'x', b't']);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -485,7 +481,7 @@ mod tests {
         let storage: Rc<Vec<u8>> = Rc::new(vec![b't', b'e', b'x', b't']);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::rc_into_string(storage).unwrap();
+        let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -498,7 +494,7 @@ mod tests {
         let storage: Arc<Vec<u8>> = Arc::new(vec![b't', b'e', b'x', b't']);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);

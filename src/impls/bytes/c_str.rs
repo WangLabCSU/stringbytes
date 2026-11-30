@@ -1,16 +1,16 @@
 use std::ffi::CStr;
 
 use crate::impls::impl_string_bytes;
-use crate::{sealed, StringBytes};
+use crate::{Sealed, Token};
 
 impl_string_bytes!(
     /// Exposes the contents of the C string without its trailing NUL.
     ///
     /// Unlike the inherent [`CStr::to_bytes`], which borrows a slice,
-    /// [`StringBytes::to_bytes`] returns a copied vector. Use
+    /// [`StringBytes::to_bytes`](crate::StringBytes::to_bytes) returns a copied vector. Use
     /// `StringBytes::to_bytes(value)` to select the trait method.
     ///
-    /// Consuming a [`Box<CStr>`](Box) through [`into_bytes`](StringBytes::into_bytes)
+    /// Consuming a [`Box<CStr>`](Box) through [`into_bytes`](crate::StringBytes::into_bytes)
     /// reuses its allocation and removes the terminator. References,
     /// [`Rc<CStr>`](std::rc::Rc), and [`Arc<CStr>`](std::sync::Arc) copy the contents.
     ///
@@ -23,17 +23,19 @@ impl_string_bytes!(
         fn as_bytes(&self) -> &[u8] {
             CStr::to_bytes(self)
         }
-
-        /// Converts the boxed C string into bytes, removing the trailing NUL and
-        /// reusing its allocation.
-        #[inline]
-        fn box_into_bytes(self: Box<Self>) -> Vec<u8> {
-            // Both conversions transfer the allocation. Removing the terminator
-            // changes the length, leaving its byte available as spare capacity.
-            self.into_c_string().into_bytes()
-        }
     }
 );
+
+impl Sealed for CStr {
+    /// Converts the boxed C string into bytes, removing the trailing NUL and
+    /// reusing its allocation.
+    #[inline]
+    fn box_into_bytes(self: Box<Self>, _: Token) -> Vec<u8> {
+        // Both conversions transfer the allocation. Removing the terminator
+        // changes the length, leaving its byte available as spare capacity.
+        self.into_c_string().into_bytes()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -41,7 +43,7 @@ mod tests {
     use std::ffi::CStr;
     use std::ffi::CString;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_c_str_exposes_stable_contents() {
@@ -232,7 +234,7 @@ mod tests {
             let storage: Box<CStr> = Box::<CStr>::from(CStr::from_bytes_with_nul(input).unwrap());
             let address = StringBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
-            let value = <CStr as StringBytes>::box_into_bytes(storage);
+            let value = <CStr as Sealed>::box_into_bytes(storage, Token);
             assert_eq!(value, expected.as_bytes());
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -251,7 +253,7 @@ mod tests {
             let storage: Box<CStr> = Box::<CStr>::from(CStr::from_bytes_with_nul(input).unwrap());
             let address = StringBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
-            let value = <CStr as StringBytes>::box_into_string(storage).unwrap();
+            let value = <CStr as Sealed>::box_into_string(storage, Token).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -265,7 +267,7 @@ mod tests {
         let storage = Box::<CStr>::from(c"ok\xff");
         let address = StringBytes::as_bytes(&storage).as_ptr();
 
-        let error = StringBytes::box_into_string(storage).unwrap_err();
+        let error = Sealed::box_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();

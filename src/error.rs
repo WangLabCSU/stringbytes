@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn from_utf8_error_debug_works_with_storage_without_debug() {
         struct Storage;
-        impl crate::sealed::Sealed for Storage {}
+        impl crate::Sealed for Storage {}
         impl StringBytes for Storage {
             fn as_bytes(&self) -> &[u8] {
                 b"ok\xff"

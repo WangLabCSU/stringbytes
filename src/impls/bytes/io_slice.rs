@@ -1,7 +1,7 @@
 use std::io::IoSlice;
 
 use crate::impls::impl_string_bytes;
-use crate::{sealed, StringBytes};
+use crate::Sealed;
 
 impl_string_bytes!(
     /// Borrows the bytes in the current I/O view.
@@ -19,6 +19,8 @@ impl_string_bytes!(
         }
     }
 );
+
+impl Sealed for IoSlice<'_> {}
 
 #[cfg(test)]
 mod tests {

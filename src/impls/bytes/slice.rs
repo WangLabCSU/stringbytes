@@ -1,10 +1,10 @@
 use crate::impls::impl_string_bytes;
-use crate::{sealed, StringBytes};
+use crate::{Sealed, Token};
 
 impl_string_bytes!(
     /// Borrows the bytes of a slice.
     ///
-    /// [`into_bytes`](StringBytes::into_bytes) reuses the allocation of a
+    /// [`into_bytes`](crate::StringBytes::into_bytes) reuses the allocation of a
     /// [`Box<[u8]>`](Box). References, [`Rc<[u8]>`](std::rc::Rc), and
     /// [`Arc<[u8]>`](std::sync::Arc) copy the bytes when consumed.
     ///
@@ -15,21 +15,23 @@ impl_string_bytes!(
         fn as_bytes(&self) -> &[u8] {
             self
         }
-
-        /// Converts the boxed slice into a vector, reusing its allocation.
-        #[inline]
-        fn box_into_bytes(self: Box<Self>) -> Vec<u8> {
-            // Use the slice's inherent method to transfer the allocation.
-            <[u8]>::into_vec(self)
-        }
     }
 );
+
+impl Sealed for [u8] {
+    /// Converts the boxed slice into a vector, reusing its allocation.
+    #[inline]
+    fn box_into_bytes(self: Box<Self>, _: Token) -> Vec<u8> {
+        // Use the slice's inherent method to transfer the allocation.
+        <[u8]>::into_vec(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_slice_exposes_stable_contents() {
@@ -243,7 +245,7 @@ mod tests {
             let storage: Box<[u8]> = Box::<[u8]>::from(input);
             let address = StringBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
-            let value = <[u8] as StringBytes>::box_into_bytes(storage);
+            let value = <[u8] as Sealed>::box_into_bytes(storage, Token);
             assert_eq!(value, expected.as_bytes());
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -259,7 +261,7 @@ mod tests {
             let storage: Box<[u8]> = Box::<[u8]>::from(input);
             let address = StringBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
-            let value = <[u8] as StringBytes>::box_into_string(storage).unwrap();
+            let value = <[u8] as Sealed>::box_into_string(storage, Token).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -273,7 +275,7 @@ mod tests {
         let storage = Box::<[u8]>::from(b"ok\xff".as_slice());
         let address = StringBytes::as_bytes(&storage).as_ptr();
 
-        let error = StringBytes::box_into_string(storage).unwrap_err();
+        let error = Sealed::box_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();

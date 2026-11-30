@@ -1,16 +1,12 @@
 use crate::impls::impl_string_bytes;
-use crate::{sealed, StringBytes};
+use crate::{Sealed, Token};
 
-// Rc and Arc store the array alongside reference counts, so their allocations
-// cannot back a Vec. try_unwrap can move all N bytes to a stack temporary before
-// copying them into the result, adding a copy and risking stack overflow for
-// large N. Keep the copying defaults to copy directly from the array in place.
 impl_string_bytes!(
     /// Exposes all bytes of the array.
     ///
     /// Converting the array itself into a [`Vec<u8>`] or [`String`] copies its
     /// bytes. [`Box<[u8; N]>`](Box) reuses its allocation for
-    /// [`into_bytes`](StringBytes::into_bytes); [`Rc`](std::rc::Rc) and
+    /// [`into_bytes`](crate::StringBytes::into_bytes); [`Rc`](std::rc::Rc) and
     /// [`Arc`](std::sync::Arc) copy the stored array's bytes.
     ///
     /// Checked and lossy string conversions validate UTF-8.
@@ -20,16 +16,22 @@ impl_string_bytes!(
         fn as_bytes(&self) -> &[u8] {
             self
         }
-
-        /// Converts the boxed array into a vector, reusing its allocation.
-        #[inline]
-        fn box_into_bytes(self: Box<Self>) -> Vec<u8> {
-            // Coercing to Box<[u8]> preserves the allocation's layout, so
-            // into_vec can take it over without moving the array onto the stack.
-            <[u8]>::into_vec(self)
-        }
     }
 );
+
+// Rc and Arc store the array alongside reference counts, so their allocations
+// cannot back a Vec. try_unwrap can move all N bytes to a stack temporary before
+// copying them into the result, adding a copy and risking stack overflow for
+// large N. Keep the copying defaults to copy directly from the array in place.
+impl<const N: usize> Sealed for [u8; N] {
+    /// Converts the boxed array into a vector, reusing its allocation.
+    #[inline]
+    fn box_into_bytes(self: Box<Self>, _: Token) -> Vec<u8> {
+        // Coercing to Box<[u8]> preserves the allocation's layout, so
+        // into_vec can take it over without moving the array onto the stack.
+        <[u8]>::into_vec(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -38,7 +40,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     // Native stack regressions need an array larger than the 64 KiB worker
     // stack. Under Miri, smaller inputs suffice to check the same conversions.
@@ -395,7 +397,7 @@ mod tests {
         let storage = Box::new(*b"text");
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -407,7 +409,7 @@ mod tests {
     fn box_into_bytes_empty_array_has_no_allocation() {
         let storage = Box::new([0_u8; 0]);
         let capacity = 0;
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"");
         assert_eq!(value.capacity(), capacity);
     }
@@ -423,7 +425,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<[u8; LARGE_ARRAY_LEN]> = Rc::from(storage);
-                StringBytes::rc_into_bytes(storage)
+                Sealed::rc_into_bytes(storage, Token)
             })
             .unwrap()
             .join()
@@ -442,7 +444,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<[u8; LARGE_ARRAY_LEN]> = Arc::from(storage);
-                StringBytes::arc_into_bytes(storage)
+                Sealed::arc_into_bytes(storage, Token)
             })
             .unwrap()
             .join()
@@ -455,7 +457,7 @@ mod tests {
         let storage = Box::new(*b"text");
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -468,7 +470,7 @@ mod tests {
         let storage = Box::new(*b"ok\xff");
         let address = StringBytes::as_bytes(&storage).as_ptr();
 
-        let error = StringBytes::box_into_string(storage).unwrap_err();
+        let error = Sealed::box_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
@@ -480,7 +482,7 @@ mod tests {
     fn box_into_string_empty_array_has_no_allocation() {
         let storage = Box::new([0_u8; 0]);
         let capacity = 0;
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "");
         assert_eq!(value.capacity(), capacity);
     }
@@ -496,7 +498,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<[u8; LARGE_ARRAY_LEN]> = Rc::from(storage);
-                StringBytes::rc_into_string(storage).unwrap()
+                Sealed::rc_into_string(storage, Token).unwrap()
             })
             .unwrap()
             .join()
@@ -507,7 +509,7 @@ mod tests {
     #[test]
     fn rc_into_string_array_returns_original_on_error() {
         let storage: Rc<[u8; 3]> = Rc::new(*b"ok\xff");
-        let error = StringBytes::rc_into_string(storage).unwrap_err();
+        let error = Sealed::rc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         assert_eq!(StringBytes::as_bytes(&error.into_inner()), b"ok\xff");
@@ -524,7 +526,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<[u8; LARGE_ARRAY_LEN]> = Arc::from(storage);
-                StringBytes::arc_into_string(storage).unwrap()
+                Sealed::arc_into_string(storage, Token).unwrap()
             })
             .unwrap()
             .join()
@@ -535,7 +537,7 @@ mod tests {
     #[test]
     fn arc_into_string_array_returns_original_on_error() {
         let storage: Arc<[u8; 3]> = Arc::new(*b"ok\xff");
-        let error = StringBytes::arc_into_string(storage).unwrap_err();
+        let error = Sealed::arc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         assert_eq!(StringBytes::as_bytes(&error.into_inner()), b"ok\xff");

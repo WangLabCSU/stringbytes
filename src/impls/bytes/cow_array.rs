@@ -1,14 +1,8 @@
 use std::borrow::Cow;
 
 use crate::impls::impl_string_bytes;
-use crate::{sealed, StringBytes};
+use crate::Sealed;
 
-// Cow::Owned stores the array inline; Cow::Borrowed owns no buffer. Neither can
-// transfer an allocation to Vec, even through Box, Rc, or Arc. The sized-pointer
-// helpers can move the enum onto the stack before copying its bytes. This can
-// require space for the entire owned array even when the variant is Borrowed.
-// Keep the copying defaults to read the current view in place, avoiding extra
-// moves and stack overflow for large N.
 impl_string_bytes!(
     /// Exposes the bytes of the borrowed or owned array.
     ///
@@ -26,6 +20,14 @@ impl_string_bytes!(
     }
 );
 
+// Cow::Owned stores the array inline; Cow::Borrowed owns no buffer. Neither can
+// transfer an allocation to Vec, even through Box, Rc, or Arc. The sized-pointer
+// helpers can move the enum onto the stack before copying its bytes. This can
+// require space for the entire owned array even when the variant is Borrowed.
+// Keep the copying defaults to read the current view in place, avoiding extra
+// moves and stack overflow for large N.
+impl<const N: usize> Sealed for Cow<'_, [u8; N]> {}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
@@ -33,7 +35,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     // Native stack regressions need an array larger than the 64 KiB worker
     // stack. Under Miri, smaller inputs suffice to check the same conversions.
@@ -733,7 +735,7 @@ mod tests {
         let source = *b"text";
         let storage = Box::new(Cow::<'_, [u8; 4]>::Borrowed(&source));
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -743,7 +745,7 @@ mod tests {
         let source = *b"text";
         let storage = Box::new(Cow::<'_, [u8; 4]>::Owned(source));
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -757,7 +759,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Rc::from(storage);
-                StringBytes::rc_into_bytes(storage)
+                Sealed::rc_into_bytes(storage, Token)
             })
             .unwrap()
             .join()
@@ -774,7 +776,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Rc::from(storage);
-                StringBytes::rc_into_bytes(storage)
+                Sealed::rc_into_bytes(storage, Token)
             })
             .unwrap()
             .join()
@@ -791,7 +793,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Arc::from(storage);
-                StringBytes::arc_into_bytes(storage)
+                Sealed::arc_into_bytes(storage, Token)
             })
             .unwrap()
             .join()
@@ -808,7 +810,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Arc::from(storage);
-                StringBytes::arc_into_bytes(storage)
+                Sealed::arc_into_bytes(storage, Token)
             })
             .unwrap()
             .join()
@@ -821,7 +823,7 @@ mod tests {
         let source = *b"text";
         let storage = Box::new(Cow::<'_, [u8; 4]>::Borrowed(&source));
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -831,7 +833,7 @@ mod tests {
         let source = *b"ok\xff";
         let storage = Box::new(Cow::<'_, [u8; 3]>::Borrowed(&source));
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let error = StringBytes::box_into_string(storage).unwrap_err();
+        let error = Sealed::box_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
@@ -845,7 +847,7 @@ mod tests {
         let source = *b"text";
         let storage = Box::new(Cow::<'_, [u8; 4]>::Owned(source));
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -855,7 +857,7 @@ mod tests {
         let source = *b"ok\xff";
         let storage = Box::new(Cow::<'_, [u8; 3]>::Owned(source));
         let address = StringBytes::as_bytes(&storage).as_ptr();
-        let error = StringBytes::box_into_string(storage).unwrap_err();
+        let error = Sealed::box_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
@@ -873,7 +875,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Rc::from(storage);
-                StringBytes::rc_into_string(storage).unwrap()
+                Sealed::rc_into_string(storage, Token).unwrap()
             })
             .unwrap()
             .join()
@@ -886,7 +888,7 @@ mod tests {
         let source = *b"ok\xff";
         let storage: Rc<Cow<'_, [u8; 3]>> = Rc::new(Cow::Borrowed(&source));
         let address = Rc::as_ptr(&storage);
-        let error = StringBytes::rc_into_string(storage).unwrap_err();
+        let error = Sealed::rc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let recovered = error.into_inner();
@@ -904,7 +906,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Rc::from(storage);
-                StringBytes::rc_into_string(storage).unwrap()
+                Sealed::rc_into_string(storage, Token).unwrap()
             })
             .unwrap()
             .join()
@@ -916,7 +918,7 @@ mod tests {
     fn rc_into_string_owned_cow_array_returns_original_on_error() {
         let storage: Rc<Cow<'_, [u8; 3]>> = Rc::new(Cow::Owned(*b"ok\xff"));
         let address = Rc::as_ptr(&storage);
-        let error = StringBytes::rc_into_string(storage).unwrap_err();
+        let error = Sealed::rc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let recovered = error.into_inner();
@@ -934,7 +936,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Arc::from(storage);
-                StringBytes::arc_into_string(storage).unwrap()
+                Sealed::arc_into_string(storage, Token).unwrap()
             })
             .unwrap()
             .join()
@@ -947,7 +949,7 @@ mod tests {
         let source = *b"ok\xff";
         let storage: Arc<Cow<'_, [u8; 3]>> = Arc::new(Cow::Borrowed(&source));
         let address = Arc::as_ptr(&storage);
-        let error = StringBytes::arc_into_string(storage).unwrap_err();
+        let error = Sealed::arc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let recovered = error.into_inner();
@@ -965,7 +967,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<Cow<'static, [u8; LARGE_ARRAY_LEN]>> = Arc::from(storage);
-                StringBytes::arc_into_string(storage).unwrap()
+                Sealed::arc_into_string(storage, Token).unwrap()
             })
             .unwrap()
             .join()
@@ -977,7 +979,7 @@ mod tests {
     fn arc_into_string_owned_cow_array_returns_original_on_error() {
         let storage: Arc<Cow<'_, [u8; 3]>> = Arc::new(Cow::Owned(*b"ok\xff"));
         let address = Arc::as_ptr(&storage);
-        let error = StringBytes::arc_into_string(storage).unwrap_err();
+        let error = Sealed::arc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let recovered = error.into_inner();

@@ -1,12 +1,12 @@
 use std::io::IoSliceMut;
 
 use crate::impls::impl_string_bytes;
-use crate::{sealed, StringBytes};
+use crate::Sealed;
 
 impl_string_bytes!(
     /// Borrows the bytes in the current mutable I/O view.
     ///
-    /// Edits through the view are reflected by [`as_bytes`](StringBytes::as_bytes).
+    /// Edits through the view are reflected by [`as_bytes`](crate::StringBytes::as_bytes).
     /// After [`IoSliceMut::advance`], conversions use only the remaining bytes.
     /// Owned conversions copy this view, including when consuming a [`Box`],
     /// [`Rc`](std::rc::Rc), or [`Arc`](std::sync::Arc) containing the slice.
@@ -20,6 +20,8 @@ impl_string_bytes!(
         }
     }
 );
+
+impl Sealed for IoSliceMut<'_> {}
 
 #[cfg(test)]
 mod tests {

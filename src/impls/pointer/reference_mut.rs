@@ -1,10 +1,6 @@
 use std::borrow::Cow;
-use std::rc::Rc;
-use std::sync::Arc;
 
-use crate::impls::impl_pointer_conversions_for_sized;
 use crate::impls::pointer::impl_string_bytes_for_pointer;
-use crate::{sealed, StringBytes, Utf8Error};
 
 impl_string_bytes_for_pointer!(
     /// Borrows the referenced value's current bytes.
@@ -29,7 +25,7 @@ mod tests {
         calls: &'a RefCell<Vec<&'static str>>,
     }
 
-    impl crate::sealed::Sealed for RecordingStorage<'_> {}
+    impl crate::Sealed for RecordingStorage<'_> {}
 
     impl StringBytes for RecordingStorage<'_> {
         fn as_bytes(&self) -> &[u8] {

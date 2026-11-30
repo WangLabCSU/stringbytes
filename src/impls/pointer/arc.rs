@@ -1,23 +1,21 @@
 use std::borrow::Cow;
-use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::impls::impl_pointer_conversions_for_sized;
 use crate::impls::pointer::impl_string_bytes_for_pointer;
-use crate::{sealed, FromUtf8Error, StringBytes, Utf8Error};
+use crate::Token;
 
 impl_string_bytes_for_pointer!(
     /// Borrows the shared value's bytes and delegates string conversions to `T`.
     ///
-    /// [`into_bytes`](StringBytes::into_bytes) and successful
-    /// [`try_into_string`](StringBytes::try_into_string) calls reuse an inner
+    /// [`into_bytes`](crate::StringBytes::into_bytes) and successful
+    /// [`try_into_string`](crate::StringBytes::try_into_string) calls reuse an inner
     /// buffer when there is only one strong owner and `T` can transfer it.
     /// Additional strong owners require a copy; [`Weak`](std::sync::Weak) pointers
     /// do not prevent reuse.
     /// Inline and unsized contents are copied.
     ///
     /// UTF-8 validation follows `T`'s string conversions.
-    Arc<T> => arc_into_bytes, arc_into_string
+    Arc<T> => arc_into_bytes(Token), arc_into_string
 );
 
 #[cfg(test)]
@@ -27,11 +25,10 @@ mod tests {
     use std::ffi::CStr;
     use std::io::IoSlice;
     use std::io::IoSliceMut;
-    use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::impls::impl_pointer_conversions_for_sized;
-    use crate::StringBytes;
+    use crate::impls::impl_sealed_for_sized;
+    use crate::{Sealed, StringBytes, Token};
 
     // Records dispatch only; each test asserts its own expected calls.
     struct RecordingStorage<'a> {
@@ -39,7 +36,7 @@ mod tests {
         calls: &'a RefCell<Vec<&'static str>>,
     }
 
-    impl crate::sealed::Sealed for RecordingStorage<'_> {}
+    impl_sealed_for_sized!(RecordingStorage<'_>);
 
     impl StringBytes for RecordingStorage<'_> {
         fn as_bytes(&self) -> &[u8] {
@@ -73,8 +70,6 @@ mod tests {
             self.calls.borrow_mut().push("to_string_lossy");
             String::from_utf8_lossy(self.bytes)
         }
-
-        impl_pointer_conversions_for_sized!();
     }
 
     #[test]
@@ -1271,7 +1266,7 @@ mod tests {
         let storage = Arc::new(source);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
-        let value = StringBytes::arc_into_bytes(storage);
+        let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -1287,7 +1282,7 @@ mod tests {
         let storage = Arc::new(source);
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -1304,7 +1299,7 @@ mod tests {
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::arc_into_string(storage).unwrap_err();
+        let error = Sealed::arc_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();

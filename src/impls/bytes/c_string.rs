@@ -1,15 +1,12 @@
 use std::ffi::CString;
-use std::rc::Rc;
-use std::sync::Arc;
 
-use crate::impls::{impl_pointer_conversions_for_sized, impl_string_bytes};
-use crate::{sealed, StringBytes};
+use crate::impls::{impl_sealed_for_sized, impl_string_bytes};
 
 impl_string_bytes!(
     /// Exposes the contents of the C string without its trailing NUL.
     ///
-    /// [`into_bytes`](StringBytes::into_bytes) removes the terminator and
-    /// transfers the allocation to the vector. [`try_into_string`](StringBytes::try_into_string)
+    /// [`into_bytes`](crate::StringBytes::into_bytes) removes the terminator and
+    /// transfers the allocation to the vector. [`try_into_string`](crate::StringBytes::try_into_string)
     /// validates UTF-8 and reuses that allocation on success. On failure, the
     /// error retains the original [`CString`], including its trailing NUL.
     /// The error's byte view excludes the terminator, just like [`CString::as_bytes`].
@@ -29,10 +26,10 @@ impl_string_bytes!(
         fn into_bytes(self) -> Vec<u8> {
             CString::into_bytes(self)
         }
-
-        impl_pointer_conversions_for_sized!();
     }
 );
+
+impl_sealed_for_sized!(CString);
 
 #[cfg(test)]
 mod tests {
@@ -41,7 +38,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_c_string_exposes_stable_contents() {
@@ -351,7 +348,7 @@ mod tests {
         let storage: Box<CString> = Box::new(CString::new("text").unwrap());
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -364,7 +361,7 @@ mod tests {
         let storage: Rc<CString> = Rc::new(CString::new("text").unwrap());
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::rc_into_bytes(storage);
+        let value = Sealed::rc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -377,7 +374,7 @@ mod tests {
         let storage: Arc<CString> = Arc::new(CString::new("text").unwrap());
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::arc_into_bytes(storage);
+        let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -390,7 +387,7 @@ mod tests {
         let storage: Box<CString> = Box::new(CString::new("text").unwrap());
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -403,7 +400,7 @@ mod tests {
         let storage: Rc<CString> = Rc::new(CString::new("text").unwrap());
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::rc_into_string(storage).unwrap();
+        let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -416,7 +413,7 @@ mod tests {
         let storage: Arc<CString> = Arc::new(CString::new("text").unwrap());
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);

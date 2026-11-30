@@ -1,15 +1,11 @@
-use std::rc::Rc;
-use std::sync::Arc;
-
 use ::bytes::Bytes;
 
-use crate::impls::{impl_pointer_conversions_for_sized, impl_string_bytes};
-use crate::{sealed, StringBytes};
+use crate::impls::{impl_sealed_for_sized, impl_string_bytes};
 
 impl_string_bytes!(
     /// Borrows the bytes visible through this buffer.
     ///
-    /// [`into_bytes`](StringBytes::into_bytes) uses the buffer's conversion to
+    /// [`into_bytes`](crate::StringBytes::into_bytes) uses the buffer's conversion to
     /// [`Vec<u8>`]. A uniquely owned, transferable allocation is reused;
     /// static data, shared buffers, and [`Bytes::from_owner`] storage are copied.
     /// Converting a sliced buffer may move its bytes within the allocation.
@@ -30,10 +26,10 @@ impl_string_bytes!(
             // Let bytes decide whether its backing storage can be reused.
             Vec::from(self)
         }
-
-        impl_pointer_conversions_for_sized!();
     }
 );
+
+impl_sealed_for_sized!(Bytes);
 
 #[cfg(test)]
 mod tests {
@@ -43,7 +39,7 @@ mod tests {
 
     use ::bytes::{Bytes, BytesMut};
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_bytes_exposes_stable_contents() {
@@ -840,7 +836,7 @@ mod tests {
         let storage: Box<Bytes> = Box::new(Bytes::from(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -853,7 +849,7 @@ mod tests {
         let storage: Rc<Bytes> = Rc::new(Bytes::from(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::rc_into_bytes(storage);
+        let value = Sealed::rc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -866,7 +862,7 @@ mod tests {
         let storage: Arc<Bytes> = Arc::new(Bytes::from(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::arc_into_bytes(storage);
+        let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -879,7 +875,7 @@ mod tests {
         let storage: Box<Bytes> = Box::new(Bytes::from(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -892,7 +888,7 @@ mod tests {
         let storage: Rc<Bytes> = Rc::new(Bytes::from(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::rc_into_string(storage).unwrap();
+        let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -905,7 +901,7 @@ mod tests {
         let storage: Arc<Bytes> = Arc::new(Bytes::from(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);

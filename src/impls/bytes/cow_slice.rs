@@ -1,15 +1,12 @@
 use std::borrow::Cow;
-use std::rc::Rc;
-use std::sync::Arc;
 
-use crate::impls::{impl_pointer_conversions_for_sized, impl_string_bytes};
-use crate::{sealed, StringBytes};
+use crate::impls::{impl_sealed_for_sized, impl_string_bytes};
 
 impl_string_bytes!(
     /// Borrows the bytes from either variant.
     ///
-    /// [`into_bytes`](StringBytes::into_bytes) reuses an owned vector's buffer
-    /// and capacity, or copies a borrowed slice. [`to_bytes`](StringBytes::to_bytes)
+    /// [`into_bytes`](crate::StringBytes::into_bytes) reuses an owned vector's buffer
+    /// and capacity, or copies a borrowed slice. [`to_bytes`](crate::StringBytes::to_bytes)
     /// always copies, leaving the [`Cow`] unchanged.
     ///
     /// Checked and lossy string conversions validate UTF-8.
@@ -26,10 +23,10 @@ impl_string_bytes!(
             // Reuse an owned Vec; copy a borrowed slice.
             self.into_owned()
         }
-
-        impl_pointer_conversions_for_sized!();
     }
 );
+
+impl_sealed_for_sized!(Cow<'_, [u8]>);
 
 #[cfg(test)]
 mod tests {
@@ -37,7 +34,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::StringBytes;
+    use crate::{Sealed, StringBytes, Token};
 
     #[test]
     fn as_bytes_cow_slice_borrowed_exposes_stable_contents() {
@@ -740,7 +737,7 @@ mod tests {
         let storage: Box<Cow<'static, [u8]>> = Box::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_bytes(storage);
+        let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -753,7 +750,7 @@ mod tests {
         let storage: Rc<Cow<'static, [u8]>> = Rc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::rc_into_bytes(storage);
+        let value = Sealed::rc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -766,7 +763,7 @@ mod tests {
         let storage: Arc<Cow<'static, [u8]>> = Arc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::arc_into_bytes(storage);
+        let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -779,7 +776,7 @@ mod tests {
         let storage: Box<Cow<'static, [u8]>> = Box::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::box_into_string(storage).unwrap();
+        let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -792,7 +789,7 @@ mod tests {
         let storage: Rc<Cow<'static, [u8]>> = Rc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::rc_into_string(storage).unwrap();
+        let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -805,7 +802,7 @@ mod tests {
         let storage: Arc<Cow<'static, [u8]>> = Arc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = StringBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = StringBytes::arc_into_string(storage).unwrap();
+        let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);

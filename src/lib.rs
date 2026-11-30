@@ -161,9 +161,7 @@
 //! ```
 
 use std::borrow::Cow;
-use std::rc::Rc;
 use std::str;
-use std::sync::Arc;
 
 mod error;
 mod impls;
@@ -171,6 +169,8 @@ mod sealed;
 
 #[doc(inline)]
 pub use error::{FromUtf8Error, Utf8Error};
+
+use sealed::{Sealed, Token};
 
 /// A common interface for string and byte-buffer storage.
 ///
@@ -230,7 +230,7 @@ pub use error::{FromUtf8Error, Utf8Error};
 /// In older versions of Rust, dyn compatibility was called "object safety".
 ///
 /// [dyn compatible]: https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility
-pub trait StringBytes: sealed::Sealed {
+pub trait StringBytes: Sealed {
     /// Returns a borrowed view of the underlying bytes.
     ///
     /// This method does not allocate, copy, or validate UTF-8. The returned
@@ -546,119 +546,18 @@ pub trait StringBytes: sealed::Sealed {
         // SAFETY: into_bytes preserves the bytes the caller guarantees are UTF-8.
         unsafe { String::from_utf8_unchecked(self.into_bytes()) }
     }
-
-    // ------------------------------------------------------------------------
-    // Owned pointer receivers let each storage type choose whether to move
-    // or copy its bytes.
-    // ------------------------------------------------------------------------
-
-    /// Converts the contents of a [`Box`] into a [`Vec<u8>`].
-    ///
-    /// Reuses the allocation where possible and copies the bytes otherwise.
-    #[doc(hidden)]
-    #[inline]
-    fn box_into_bytes(self: Box<Self>) -> Vec<u8> {
-        // Copy in place unless the contents can transfer an allocation.
-        (*self).to_bytes()
-    }
-
-    /// Converts the contents of an [`Rc`] into a [`Vec<u8>`].
-    ///
-    /// Reuses the allocation where possible and copies the bytes otherwise.
-    #[doc(hidden)]
-    #[inline]
-    fn rc_into_bytes(self: Rc<Self>) -> Vec<u8> {
-        (*self).to_bytes()
-    }
-
-    /// Converts the contents of an [`Arc`] into a [`Vec<u8>`].
-    ///
-    /// Reuses the allocation where possible and copies the bytes otherwise.
-    #[doc(hidden)]
-    #[inline]
-    fn arc_into_bytes(self: Arc<Self>) -> Vec<u8> {
-        (*self).to_bytes()
-    }
-
-    /// Converts the contents of a [`Box`] into a [`String`].
-    ///
-    /// Allocation reuse follows [`Self::box_into_bytes`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FromUtf8Error`] containing the original pointer if the bytes
-    /// are not valid UTF-8. The pointer is returned unchanged.
-    #[doc(hidden)]
-    #[inline]
-    fn box_into_string(self: Box<Self>) -> Result<String, FromUtf8Error<Box<Self>>> {
-        // Keep the pointer intact until validation succeeds; unwrapping first
-        // would prevent returning the original allocation and ownership on error.
-        match self.try_borrow_str() {
-            Ok(_) => {
-                // SAFETY: validation succeeded and box_into_bytes preserves the bytes.
-                Ok(unsafe { String::from_utf8_unchecked(self.box_into_bytes()) })
-            }
-            Err(error) => Err(FromUtf8Error::from_parts(self, error)),
-        }
-    }
-
-    /// Converts the contents of an [`Rc`] into a [`String`].
-    ///
-    /// Allocation reuse follows [`Self::rc_into_bytes`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FromUtf8Error`] containing the original pointer if the bytes
-    /// are not valid UTF-8. The pointer is returned unchanged.
-    #[doc(hidden)]
-    #[inline]
-    fn rc_into_string(self: Rc<Self>) -> Result<String, FromUtf8Error<Rc<Self>>> {
-        // Keep the pointer intact until validation succeeds; unwrapping first
-        // would prevent returning the original allocation and ownership on error.
-        match self.try_borrow_str() {
-            Ok(_) => {
-                // SAFETY: validation succeeded and rc_into_bytes preserves the bytes.
-                Ok(unsafe { String::from_utf8_unchecked(self.rc_into_bytes()) })
-            }
-            Err(error) => Err(FromUtf8Error::from_parts(self, error)),
-        }
-    }
-
-    /// Converts the contents of an [`Arc`] into a [`String`].
-    ///
-    /// Allocation reuse follows [`Self::arc_into_bytes`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FromUtf8Error`] containing the original pointer if the bytes
-    /// are not valid UTF-8. The pointer is returned unchanged.
-    #[doc(hidden)]
-    #[inline]
-    fn arc_into_string(self: Arc<Self>) -> Result<String, FromUtf8Error<Arc<Self>>> {
-        // Keep the pointer intact until validation succeeds; unwrapping first
-        // would prevent returning the original allocation and ownership on error.
-        match self.try_borrow_str() {
-            Ok(_) => {
-                // SAFETY: validation succeeded and arc_into_bytes preserves the bytes.
-                Ok(unsafe { String::from_utf8_unchecked(self.arc_into_bytes()) })
-            }
-            Err(error) => Err(FromUtf8Error::from_parts(self, error)),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
 
     use super::StringBytes;
 
     struct ByteView<'a>(&'a [u8]);
 
-    impl super::sealed::Sealed for ByteView<'_> {}
+    impl crate::Sealed for ByteView<'_> {}
 
     impl StringBytes for ByteView<'_> {
         fn as_bytes(&self) -> &[u8] {
@@ -668,7 +567,7 @@ mod tests {
 
     struct ByteBuffer(Vec<u8>);
 
-    impl super::sealed::Sealed for ByteBuffer {}
+    impl crate::Sealed for ByteBuffer {}
 
     impl StringBytes for ByteBuffer {
         fn as_bytes(&self) -> &[u8] {
@@ -685,7 +584,7 @@ mod tests {
         calls: &'a RefCell<Vec<&'static str>>,
     }
 
-    impl super::sealed::Sealed for TrackedConversions<'_> {}
+    impl crate::Sealed for TrackedConversions<'_> {}
 
     impl StringBytes for TrackedConversions<'_> {
         fn as_bytes(&self) -> &[u8] {
@@ -714,7 +613,7 @@ mod tests {
         calls: &'a RefCell<Vec<&'static str>>,
     }
 
-    impl super::sealed::Sealed for CheckedCalls<'_> {}
+    impl crate::Sealed for CheckedCalls<'_> {}
 
     impl StringBytes for CheckedCalls<'_> {
         fn as_bytes(&self) -> &[u8] {
@@ -1258,95 +1157,5 @@ mod tests {
         let value = unsafe { storage.into_string_unchecked() };
         assert!(calls.borrow().is_empty());
         assert_eq!(value, "étext");
-    }
-
-    #[test]
-    fn box_into_bytes_default_copies_bytes() {
-        let storage = Box::new(ByteView(b"text"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::box_into_bytes(storage);
-        assert_eq!(value, b"text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn rc_into_bytes_default_copies_bytes() {
-        let storage = Rc::new(ByteView(b"text"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::rc_into_bytes(storage);
-        assert_eq!(value, b"text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn arc_into_bytes_default_copies_bytes() {
-        let storage = Arc::new(ByteView(b"text"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::arc_into_bytes(storage);
-        assert_eq!(value, b"text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn box_into_string_default_copies_bytes() {
-        let storage = Box::new(ByteView(b"text"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::box_into_string(storage).unwrap();
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn box_into_string_default_error_returns_original() {
-        let storage = Box::new(ByteView(b"ok\xff"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let error = StringBytes::box_into_string(storage).unwrap_err();
-        assert_eq!(error.utf8_error().valid_up_to(), 2);
-        assert_eq!(error.utf8_error().error_len(), Some(1));
-        let value = error.into_inner();
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
-    }
-
-    #[test]
-    fn rc_into_string_default_copies_bytes() {
-        let storage = Rc::new(ByteView(b"text"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::rc_into_string(storage).unwrap();
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn rc_into_string_default_error_returns_original() {
-        let storage = Rc::new(ByteView(b"ok\xff"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let error = StringBytes::rc_into_string(storage).unwrap_err();
-        assert_eq!(error.utf8_error().valid_up_to(), 2);
-        assert_eq!(error.utf8_error().error_len(), Some(1));
-        let value = error.into_inner();
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
-    }
-
-    #[test]
-    fn arc_into_string_default_copies_bytes() {
-        let storage = Arc::new(ByteView(b"text"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::arc_into_string(storage).unwrap();
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn arc_into_string_default_error_returns_original() {
-        let storage = Arc::new(ByteView(b"ok\xff"));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let error = StringBytes::arc_into_string(storage).unwrap_err();
-        assert_eq!(error.utf8_error().valid_up_to(), 2);
-        assert_eq!(error.utf8_error().error_len(), Some(1));
-        let value = error.into_inner();
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
     }
 }
