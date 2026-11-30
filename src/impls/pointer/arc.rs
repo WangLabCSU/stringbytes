@@ -118,6 +118,71 @@ mod tests {
     }
 
     #[test]
+    fn as_bytes_arc_slice_stays_stable_when_strong_count_changes() {
+        let storage = Arc::<[u8]>::from(b"a\0\xffz".as_slice());
+        let bytes = StringBytes::as_bytes(&storage);
+        assert_eq!(bytes, b"a\0\xffz");
+
+        let shared = Arc::clone(&storage);
+        assert_eq!(Arc::strong_count(&storage), 2);
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+
+        drop(shared);
+        assert_eq!(Arc::strong_count(&storage), 1);
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+    }
+
+    #[test]
+    fn as_bytes_arc_slice_stays_stable_when_weak_references_change() {
+        let storage = Arc::<[u8]>::from(b"a\0\xffz".as_slice());
+        let bytes = StringBytes::as_bytes(&storage);
+        assert_eq!(bytes, b"a\0\xffz");
+
+        let weak = Arc::downgrade(&storage);
+        assert_eq!(Arc::weak_count(&storage), 1);
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+
+        let shared = weak.upgrade().unwrap();
+        assert_eq!(Arc::strong_count(&storage), 2);
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&shared)));
+
+        drop(shared);
+        drop(weak);
+        assert_eq!(Arc::strong_count(&storage), 1);
+        assert_eq!(Arc::weak_count(&storage), 0);
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+    }
+
+    #[test]
+    fn as_bytes_arc_slice_matches_as_ref() {
+        for input in [b"".as_slice(), b"a\0\xffz", "é说明".as_bytes()] {
+            let storage = Arc::<[u8]>::from(input);
+            let bytes = StringBytes::as_bytes(&storage);
+            let other = AsRef::<[u8]>::as_ref(&storage);
+            assert_eq!(bytes, input);
+            assert_eq!(other, input);
+            assert!(std::ptr::eq(bytes, other));
+        }
+    }
+
+    #[test]
+    fn as_bytes_arc_slice_matches_deref() {
+        for input in [b"".as_slice(), b"a\0\xffz", "é说明".as_bytes()] {
+            let storage = Arc::<[u8]>::from(input);
+            let bytes = StringBytes::as_bytes(&storage);
+            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            assert_eq!(bytes, input);
+            assert_eq!(other, input);
+            assert!(std::ptr::eq(bytes, other));
+        }
+    }
+
+    #[test]
     fn to_bytes_arc_vec_returns_an_independent_copy() {
         for input in [
             b"".as_slice(),

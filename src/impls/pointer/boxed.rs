@@ -159,6 +159,30 @@ mod tests {
     }
 
     #[test]
+    fn as_bytes_boxed_slice_matches_as_ref() {
+        for input in [b"".as_slice(), b"a\0\xffz", "é说明".as_bytes()] {
+            let storage = Box::<[u8]>::from(input);
+            let bytes = StringBytes::as_bytes(&storage);
+            let other = AsRef::<[u8]>::as_ref(&storage);
+            assert_eq!(bytes, input);
+            assert_eq!(other, input);
+            assert!(std::ptr::eq(bytes, other));
+        }
+    }
+
+    #[test]
+    fn as_bytes_boxed_slice_matches_deref() {
+        for input in [b"".as_slice(), b"a\0\xffz", "é说明".as_bytes()] {
+            let storage = Box::<[u8]>::from(input);
+            let bytes = StringBytes::as_bytes(&storage);
+            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            assert_eq!(bytes, input);
+            assert_eq!(other, input);
+            assert!(std::ptr::eq(bytes, other));
+        }
+    }
+
+    #[test]
     fn as_bytes_boxed_slice_reflects_as_mut_edits() {
         let mut storage = Box::<[u8]>::from(b"text".as_slice());
         let address = StringBytes::as_bytes(&storage).as_ptr();

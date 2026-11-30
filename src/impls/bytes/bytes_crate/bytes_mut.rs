@@ -64,6 +64,23 @@ mod tests {
     }
 
     #[test]
+    fn as_bytes_bytes_mut_stays_stable_when_shared_view_is_modified() {
+        let mut storage = BytesMut::from(b"headtail".as_slice());
+        let mut tail = storage.split_off(4);
+        let bytes = StringBytes::as_bytes(&storage);
+        assert_eq!(bytes, b"head");
+
+        tail.copy_from_slice(b"a\0\xffz");
+        assert_eq!(StringBytes::as_bytes(&tail), b"a\0\xffz");
+        assert_eq!(StringBytes::as_bytes(&storage), b"head");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+
+        drop(tail);
+        assert_eq!(StringBytes::as_bytes(&storage), b"head");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+    }
+
+    #[test]
     fn as_bytes_bytes_mut_matches_as_ref() {
         for input in [
             b"".as_slice(),

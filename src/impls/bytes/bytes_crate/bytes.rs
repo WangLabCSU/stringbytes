@@ -64,6 +64,54 @@ mod tests {
     }
 
     #[test]
+    fn as_bytes_bytes_stays_stable_when_cloned_and_dropped() {
+        // Cloning box-backed Bytes promotes its ownership metadata to shared storage.
+        let storage = Bytes::from(Box::<[u8]>::from(b"a\0\xffz".as_slice()));
+        let bytes = StringBytes::as_bytes(&storage);
+        assert_eq!(bytes, b"a\0\xffz");
+        assert!(storage.is_unique());
+
+        let shared = storage.clone();
+        assert!(!storage.is_unique());
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&shared)));
+
+        drop(shared);
+        assert!(storage.is_unique());
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+    }
+
+    #[test]
+    fn as_bytes_bytes_keeps_initial_view_when_owner_state_changes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct SwitchingOwner(Arc<AtomicBool>);
+
+        impl AsRef<[u8]> for SwitchingOwner {
+            fn as_ref(&self) -> &[u8] {
+                if self.0.load(Ordering::Relaxed) {
+                    b"other"
+                } else {
+                    b"a\0\xffz"
+                }
+            }
+        }
+
+        // The owner must be Send; an atomic flag lets us update it after the move.
+        let select_other = Arc::new(AtomicBool::new(false));
+        let storage = Bytes::from_owner(SwitchingOwner(Arc::clone(&select_other)));
+        let bytes = StringBytes::as_bytes(&storage);
+        assert_eq!(bytes, b"a\0\xffz");
+
+        select_other.store(true, Ordering::Relaxed);
+        assert!(select_other.load(Ordering::Relaxed));
+        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+    }
+
+    #[test]
     fn as_bytes_bytes_matches_as_ref() {
         for input in [
             b"".as_slice(),

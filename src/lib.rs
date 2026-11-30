@@ -202,10 +202,10 @@ use sealed::{Sealed, Token};
 ///
 /// All implementations obey the following rules:
 ///
-/// - [`Self::as_bytes`] returns the same bytes unless the value is modified
-///   through mutable or owned access. Interior mutability does not change
-///   the bytes exposed through this method, [`AsRef<[u8]>`](AsRef),
-///   [`AsMut<[u8]>`](AsMut), or [`Deref`](std::ops::Deref).
+/// - Repeated calls to [`Self::as_bytes`] on the same value return the same
+///   byte contents unless the value is modified. Operations through shared
+///   references (`&self`) may use interior mutability to update internal state,
+///   but do not change the bytes returned by [`Self::as_bytes`].
 /// - If [`AsRef<[u8]>`](AsRef) is implemented, it borrows the same slice as
 ///   [`as_bytes`](Self::as_bytes).
 /// - If [`AsMut<[u8]>`](AsMut) is implemented, it mutably borrows that same slice.
