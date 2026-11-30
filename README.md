@@ -15,6 +15,7 @@ The [`StringBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.StringB
 generic string and byte-buffer types.
 
 Both borrowed and owned storage are supported, including shared buffers.
+See the [supported types](https://docs.rs/stringbytes/latest/stringbytes/trait.StringBytes.html#foreign-impls) for the full list.
 
 Implementations expose a consistent byte sequence. Byte conversions and
 successful checked string conversions preserve that sequence.

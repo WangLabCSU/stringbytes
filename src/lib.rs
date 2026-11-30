@@ -4,6 +4,7 @@
 //! generic string and byte-buffer types.
 //!
 //! Both borrowed and owned storage are supported, including shared buffers.
+//! See the [supported types](StringBytes#foreign-impls) for the full list.
 //!
 //! Implementations expose a consistent byte sequence. Byte conversions and
 //! successful checked string conversions preserve that sequence.
