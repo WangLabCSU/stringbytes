@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         # Keep the minimum version in sync with package.rust-version.
-        toolchain: ["1.95.0", stable]
+        toolchain: ["1.81.0", stable]
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
 
