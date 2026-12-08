@@ -1,14 +1,14 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::impls::pointer::impl_string_bytes_for_pointer;
+use crate::impls::pointer::impl_as_bytes_for_pointer;
 use crate::Token;
 
-impl_string_bytes_for_pointer!(
+impl_as_bytes_for_pointer!(
     /// Borrows the shared value's bytes and delegates string conversions to `T`.
     ///
-    /// [`into_bytes`](crate::StringBytes::into_bytes) and successful
-    /// [`try_into_string`](crate::StringBytes::try_into_string) calls reuse an inner
+    /// [`into_bytes`](crate::AsBytes::into_bytes) and successful
+    /// [`try_into_string`](crate::AsBytes::try_into_string) calls reuse an inner
     /// buffer when there is only one strong owner and `T` can transfer it.
     /// Additional strong owners require a copy; [`Weak`](std::sync::Weak) pointers
     /// do not prevent reuse.
@@ -17,6 +17,16 @@ impl_string_bytes_for_pointer!(
     /// UTF-8 validation follows `T`'s string conversions.
     Arc<T> => arc_into_bytes(Token), arc_into_string
 );
+
+/// Borrows the shared text without checking UTF-8. Consuming reuses an inner
+/// buffer when there is only one strong owner; otherwise it copies.
+/// Weak pointers do not prevent reuse. Unsized text is copied.
+impl<T: crate::AsStr + ?Sized> crate::AsStr for Arc<T> {
+    #[inline]
+    fn as_str(&self) -> &str {
+        T::as_str(&**self)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -28,7 +38,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::impls::impl_sealed_for_sized;
-    use crate::{Sealed, StringBytes, Token};
+    use crate::{AsBytes, AsStr, Sealed, Token};
 
     // Records dispatch only; each test asserts its own expected calls.
     struct RecordingStorage<'a> {
@@ -38,7 +48,7 @@ mod tests {
 
     impl_sealed_for_sized!(RecordingStorage<'_>);
 
-    impl StringBytes for RecordingStorage<'_> {
+    impl AsBytes for RecordingStorage<'_> {
         fn as_bytes(&self) -> &[u8] {
             self.calls.borrow_mut().push("as_bytes");
             self.bytes
@@ -73,6 +83,45 @@ mod tests {
     }
 
     #[test]
+    fn as_str_nested_cow_str_matches_bytes_and_deref() {
+        let source: Cow<'_, str> = Cow::Borrowed("étext");
+        let storage = Arc::new(Box::new(source));
+        let value = AsStr::as_str(&storage);
+        assert_eq!(value, "étext");
+        assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
+        let target = AsStr::as_str(std::ops::Deref::deref(&storage));
+        assert_eq!(target, value);
+        assert!(std::ptr::eq(value, target));
+        assert!(std::ptr::eq(value, "étext"));
+    }
+
+    #[test]
+    fn as_str_arc_string_matches_bytes_and_deref_through_generic_bound() {
+        fn borrow<T: AsStr + ?Sized>(value: &T) -> &str {
+            value.as_str()
+        }
+
+        let storage = Arc::new(String::from("étext"));
+        let value = borrow(&storage);
+        assert_eq!(value, "étext");
+        assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
+        let target = AsStr::as_str(std::ops::Deref::deref(&storage));
+        assert_eq!(target, value);
+        assert!(std::ptr::eq(value, target));
+    }
+
+    #[test]
+    fn as_str_arc_str_matches_bytes_and_deref() {
+        let storage = Arc::<str>::from("étext");
+        let value = AsStr::as_str(&storage);
+        assert_eq!(value, "étext");
+        assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
+        let target = AsStr::as_str(std::ops::Deref::deref(&storage));
+        assert_eq!(target, value);
+        assert!(std::ptr::eq(value, target));
+    }
+
+    #[test]
     fn as_bytes_arc_vec_exposes_stable_contents() {
         for input in [
             b"".as_slice(),
@@ -87,10 +136,10 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            assert_eq!(StringBytes::as_bytes(&storage).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage).as_ptr(), address);
         }
     }
 
@@ -109,8 +158,8 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let bytes = StringBytes::as_bytes(&storage);
-            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            let bytes = AsBytes::as_bytes(&storage);
+            let other = AsBytes::as_bytes(std::ops::Deref::deref(&storage));
             assert_eq!(bytes, input);
             assert_eq!(other, input);
             assert!(std::ptr::eq(bytes, other));
@@ -120,49 +169,49 @@ mod tests {
     #[test]
     fn as_bytes_arc_slice_stays_stable_when_strong_count_changes() {
         let storage = Arc::<[u8]>::from(b"a\0\xffz".as_slice());
-        let bytes = StringBytes::as_bytes(&storage);
+        let bytes = AsBytes::as_bytes(&storage);
         assert_eq!(bytes, b"a\0\xffz");
 
         let shared = Arc::clone(&storage);
         assert_eq!(Arc::strong_count(&storage), 2);
-        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
-        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+        assert_eq!(AsBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, AsBytes::as_bytes(&storage)));
 
         drop(shared);
         assert_eq!(Arc::strong_count(&storage), 1);
-        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
-        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+        assert_eq!(AsBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, AsBytes::as_bytes(&storage)));
     }
 
     #[test]
     fn as_bytes_arc_slice_stays_stable_when_weak_references_change() {
         let storage = Arc::<[u8]>::from(b"a\0\xffz".as_slice());
-        let bytes = StringBytes::as_bytes(&storage);
+        let bytes = AsBytes::as_bytes(&storage);
         assert_eq!(bytes, b"a\0\xffz");
 
         let weak = Arc::downgrade(&storage);
         assert_eq!(Arc::weak_count(&storage), 1);
-        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
-        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+        assert_eq!(AsBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, AsBytes::as_bytes(&storage)));
 
         let shared = weak.upgrade().unwrap();
         assert_eq!(Arc::strong_count(&storage), 2);
-        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
-        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&shared)));
+        assert_eq!(AsBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, AsBytes::as_bytes(&shared)));
 
         drop(shared);
         drop(weak);
         assert_eq!(Arc::strong_count(&storage), 1);
         assert_eq!(Arc::weak_count(&storage), 0);
-        assert_eq!(StringBytes::as_bytes(&storage), b"a\0\xffz");
-        assert!(std::ptr::eq(bytes, StringBytes::as_bytes(&storage)));
+        assert_eq!(AsBytes::as_bytes(&storage), b"a\0\xffz");
+        assert!(std::ptr::eq(bytes, AsBytes::as_bytes(&storage)));
     }
 
     #[test]
     fn as_bytes_arc_slice_matches_as_ref() {
         for input in [b"".as_slice(), b"a\0\xffz", "é说明".as_bytes()] {
             let storage = Arc::<[u8]>::from(input);
-            let bytes = StringBytes::as_bytes(&storage);
+            let bytes = AsBytes::as_bytes(&storage);
             let other = AsRef::<[u8]>::as_ref(&storage);
             assert_eq!(bytes, input);
             assert_eq!(other, input);
@@ -174,8 +223,8 @@ mod tests {
     fn as_bytes_arc_slice_matches_deref() {
         for input in [b"".as_slice(), b"a\0\xffz", "é说明".as_bytes()] {
             let storage = Arc::<[u8]>::from(input);
-            let bytes = StringBytes::as_bytes(&storage);
-            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            let bytes = AsBytes::as_bytes(&storage);
+            let other = AsBytes::as_bytes(std::ops::Deref::deref(&storage));
             assert_eq!(bytes, input);
             assert_eq!(other, input);
             assert!(std::ptr::eq(bytes, other));
@@ -197,13 +246,13 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let mut bytes = StringBytes::to_bytes(&storage);
+            let mut bytes = AsBytes::to_bytes(&storage);
             assert_eq!(bytes, input);
             if !bytes.is_empty() {
-                assert_ne!(bytes.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(bytes.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
                 bytes[0] ^= 0xff;
             }
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -223,9 +272,9 @@ mod tests {
             source.extend_from_slice(input);
             let source_capacity = source.capacity();
             let storage = Arc::new(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = source_capacity;
-            let bytes = StringBytes::into_bytes(storage);
+            let bytes = AsBytes::into_bytes(storage);
             assert_eq!(bytes, input);
             assert_eq!(bytes.capacity(), capacity);
             if capacity != 0 {
@@ -241,8 +290,8 @@ mod tests {
         let capacity = source.capacity();
         let storage = Arc::new(source);
         let weak = Arc::downgrade(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -255,18 +304,18 @@ mod tests {
     fn into_bytes_arc_vec_copies_with_another_strong_owner() {
         let owner = Arc::new(Vec::from(b"text".as_slice()));
         let storage = Arc::clone(&owner);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&owner), b"text");
+        assert_eq!(AsBytes::as_bytes(&owner), b"text");
     }
 
     #[test]
     fn into_bytes_arc_slice_unique_copies() {
         let storage = Arc::<[u8]>::from(b"text".as_slice());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -275,18 +324,18 @@ mod tests {
     fn into_bytes_arc_slice_shared_copies() {
         let storage = Arc::<[u8]>::from(b"text".as_slice());
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
     fn into_bytes_arc_str_unique_copies() {
         let storage = Arc::<str>::from("text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -295,18 +344,18 @@ mod tests {
     fn into_bytes_arc_str_shared_copies() {
         let storage = Arc::<str>::from("text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
     fn into_bytes_arc_c_str_unique_copies() {
         let storage = Arc::<CStr>::from(c"text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -315,11 +364,11 @@ mod tests {
     fn into_bytes_arc_c_str_shared_copies() {
         let storage = Arc::<CStr>::from(c"text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
@@ -327,8 +376,8 @@ mod tests {
         let mut view = IoSlice::new(b"prefixtext");
         view.advance(6);
         let storage = Arc::new(view);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -339,8 +388,8 @@ mod tests {
         let mut view = IoSliceMut::new(&mut source);
         view.advance(6);
         let storage = Arc::new(view);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_bytes(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_ne!(value.as_ptr(), address);
         assert_eq!(&source, b"prefixtext");
@@ -349,9 +398,9 @@ mod tests {
     #[test]
     fn into_bytes_arc_c_string_reuses_buffer_without_nul() {
         let storage = Arc::new(std::ffi::CString::new(b"text".as_slice()).unwrap());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::into_bytes(storage);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -366,12 +415,9 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let value = StringBytes::try_borrow_str(&storage).unwrap();
+            let value = AsBytes::try_borrow_str(&storage).unwrap();
             assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
         }
     }
 
@@ -386,10 +432,10 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let error = StringBytes::try_borrow_str(&storage).unwrap_err();
+            let error = AsBytes::try_borrow_str(&storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -405,7 +451,7 @@ mod tests {
             bytes: input,
             calls: &calls,
         });
-        let value = StringBytes::try_borrow_str(&storage).unwrap();
+        let value = AsBytes::try_borrow_str(&storage).unwrap();
         assert_eq!(*calls.borrow(), ["try_borrow_str"]);
         assert_eq!(value, "étext");
     }
@@ -423,26 +469,9 @@ mod tests {
             calls: &calls,
         });
         let storage = Arc::clone(&owner);
-        let value = StringBytes::try_borrow_str(&storage).unwrap();
+        let value = AsBytes::try_borrow_str(&storage).unwrap();
         assert_eq!(*calls.borrow(), ["try_borrow_str"]);
         assert_eq!(value, "étext");
-    }
-
-    #[test]
-    fn borrow_str_unchecked_arc_vec_borrows_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut source = Vec::with_capacity(input.len() + 32);
-            source.extend_from_slice(input);
-            let storage = Arc::new(source);
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::borrow_str_unchecked(&storage) };
-            assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
-        }
     }
 
     #[test]
@@ -452,13 +481,13 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let mut value = StringBytes::try_to_string(&storage).unwrap();
+            let mut value = AsBytes::try_to_string(&storage).unwrap();
             assert_eq!(value, expected);
             if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(value.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
             }
             value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -473,10 +502,10 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let error = StringBytes::try_to_string(&storage).unwrap_err();
+            let error = AsBytes::try_to_string(&storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -492,7 +521,7 @@ mod tests {
             bytes: input,
             calls: &calls,
         });
-        let value = StringBytes::try_to_string(&storage).unwrap();
+        let value = AsBytes::try_to_string(&storage).unwrap();
         assert_eq!(*calls.borrow(), ["try_to_string"]);
         assert_eq!(value, "étext");
     }
@@ -510,7 +539,7 @@ mod tests {
             calls: &calls,
         });
         let storage = Arc::clone(&owner);
-        let value = StringBytes::try_to_string(&storage).unwrap();
+        let value = AsBytes::try_to_string(&storage).unwrap();
         assert_eq!(*calls.borrow(), ["try_to_string"]);
         assert_eq!(value, "étext");
     }
@@ -522,15 +551,12 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Borrowed(_)));
             assert_eq!(value, expected);
             // Empty buffers may borrow the standard library's static empty string.
             if !value.is_empty() {
-                assert!(std::ptr::eq(
-                    value.as_bytes(),
-                    StringBytes::as_bytes(&storage)
-                ));
+                assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
             }
         }
     }
@@ -546,10 +572,10 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Owned(_)));
             assert_eq!(value, expected);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -565,7 +591,7 @@ mod tests {
             bytes: input,
             calls: &calls,
         });
-        let value = StringBytes::to_string_lossy(&storage);
+        let value = AsBytes::to_string_lossy(&storage);
         assert_eq!(*calls.borrow(), ["to_string_lossy"]);
         assert_eq!(value, "étext");
     }
@@ -583,27 +609,9 @@ mod tests {
             calls: &calls,
         });
         let storage = Arc::clone(&owner);
-        let value = StringBytes::to_string_lossy(&storage);
+        let value = AsBytes::to_string_lossy(&storage);
         assert_eq!(*calls.borrow(), ["to_string_lossy"]);
         assert_eq!(value, "étext");
-    }
-
-    #[test]
-    fn to_string_unchecked_arc_vec_copies_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut source = Vec::with_capacity(input.len() + 32);
-            source.extend_from_slice(input);
-            let storage = Arc::new(source);
-            // SAFETY: these test literals are valid UTF-8.
-            let mut value = unsafe { StringBytes::to_string_unchecked(&storage) };
-            assert_eq!(value, expected);
-            if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
-            }
-            value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-        }
     }
 
     #[test]
@@ -614,9 +622,9 @@ mod tests {
             source.extend_from_slice(input);
             let source_capacity = source.capacity();
             let storage = Arc::new(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = source_capacity;
-            let value = StringBytes::try_into_string(storage).unwrap();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -637,16 +645,16 @@ mod tests {
             source.extend_from_slice(input);
             let source_capacity = source.capacity();
             let storage = Arc::new(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = source_capacity;
-            let error = StringBytes::try_into_string(storage).unwrap_err();
+            let error = AsBytes::try_into_string(storage).unwrap_err();
             assert_eq!(error.utf8_error().valid_up_to(), valid_up_to);
             assert_eq!(error.utf8_error().error_len(), error_len);
             let bytes = error.into_inner();
-            assert_eq!(StringBytes::as_bytes(&bytes), input);
+            assert_eq!(AsBytes::as_bytes(&bytes), input);
             assert_eq!(bytes.capacity(), capacity);
             if capacity != 0 {
-                assert_eq!(StringBytes::as_bytes(&bytes).as_ptr(), address);
+                assert_eq!(AsBytes::as_bytes(&bytes).as_ptr(), address);
             }
         }
     }
@@ -658,8 +666,8 @@ mod tests {
         let capacity = source.capacity();
         let storage = Arc::new(source);
         let weak = Arc::downgrade(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -672,18 +680,18 @@ mod tests {
     fn try_into_string_arc_vec_copies_with_another_strong_owner() {
         let owner = Arc::new(Vec::from(b"text".as_slice()));
         let storage = Arc::clone(&owner);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&owner), b"text");
+        assert_eq!(AsBytes::as_bytes(&owner), b"text");
     }
 
     #[test]
     fn try_into_string_arc_slice_unique_copies() {
         let storage = Arc::<[u8]>::from(b"text".as_slice());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -692,18 +700,18 @@ mod tests {
     fn try_into_string_arc_slice_shared_copies() {
         let storage = Arc::<[u8]>::from(b"text".as_slice());
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
     fn try_into_string_arc_str_unique_copies() {
         let storage = Arc::<str>::from("text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -712,18 +720,18 @@ mod tests {
     fn try_into_string_arc_str_shared_copies() {
         let storage = Arc::<str>::from("text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
     fn try_into_string_arc_c_str_unique_copies() {
         let storage = Arc::<CStr>::from(c"text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -732,11 +740,11 @@ mod tests {
     fn try_into_string_arc_c_str_shared_copies() {
         let storage = Arc::<CStr>::from(c"text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
@@ -746,16 +754,16 @@ mod tests {
         let capacity = source.capacity();
         let storage = Arc::new(source);
         let weak = Arc::downgrade(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
         if capacity != 0 {
-            assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
         }
         assert_eq!(value.capacity(), capacity);
         assert!(Arc::ptr_eq(&weak.upgrade().unwrap(), &value));
@@ -766,92 +774,92 @@ mod tests {
     fn try_into_string_arc_vec_error_preserves_shared_ownership() {
         let owner = Arc::new(Vec::from(b"ok\xff".as_slice()));
         let storage = Arc::clone(&owner);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert!(Arc::ptr_eq(&value, &owner));
         assert_eq!(Arc::strong_count(&value), 2);
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&owner), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&owner), b"ok\xff");
     }
 
     #[test]
     fn try_into_string_arc_slice_error_preserves_unique_pointer() {
         let storage = Arc::<[u8]>::from(b"ok\xff".as_slice());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
     }
 
     #[test]
     fn try_into_string_arc_slice_error_preserves_shared_pointer() {
         let storage = Arc::<[u8]>::from(b"ok\xff".as_slice());
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert!(Arc::ptr_eq(&value, &other));
         assert_eq!(Arc::strong_count(&value), 2);
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&other), b"ok\xff");
     }
 
     #[test]
     fn try_into_string_arc_c_str_error_preserves_unique_pointer() {
         let storage = Arc::<CStr>::from(c"ok\xff");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert_eq!(value.to_bytes_with_nul().last(), Some(&0));
         assert_eq!(
             value.to_bytes_with_nul().len(),
-            StringBytes::as_bytes(&value).len() + 1
+            AsBytes::as_bytes(&value).len() + 1
         );
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
     }
 
     #[test]
     fn try_into_string_arc_c_str_error_preserves_shared_pointer() {
         let storage = Arc::<CStr>::from(c"ok\xff");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert_eq!(value.to_bytes_with_nul().last(), Some(&0));
         assert_eq!(
             value.to_bytes_with_nul().len(),
-            StringBytes::as_bytes(&value).len() + 1
+            AsBytes::as_bytes(&value).len() + 1
         );
         assert!(Arc::ptr_eq(&value, &other));
         assert_eq!(Arc::strong_count(&value), 2);
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&other), b"ok\xff");
     }
 
     #[test]
@@ -866,7 +874,7 @@ mod tests {
             bytes: input,
             calls: &calls,
         });
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(*calls.borrow(), ["try_borrow_str", "into_bytes"]);
         assert_eq!(value, "étext");
     }
@@ -884,12 +892,12 @@ mod tests {
             calls: &calls,
         });
         let address = input.as_ptr();
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(*calls.borrow(), ["try_borrow_str"]);
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         let recovered = error.into_inner();
-        assert_eq!(StringBytes::as_bytes(&recovered), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&recovered).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&recovered), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&recovered).as_ptr(), address);
     }
 
     #[test]
@@ -905,7 +913,7 @@ mod tests {
             calls: &calls,
         });
         let storage = Arc::clone(&owner);
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(*calls.borrow(), ["try_borrow_str", "to_bytes"]);
         assert_eq!(value, "étext");
     }
@@ -924,12 +932,12 @@ mod tests {
         });
         let storage = Arc::clone(&owner);
         let address = input.as_ptr();
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(*calls.borrow(), ["try_borrow_str"]);
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         let recovered = error.into_inner();
-        assert_eq!(StringBytes::as_bytes(&recovered), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&recovered).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&recovered), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&recovered).as_ptr(), address);
     }
 
     #[test]
@@ -937,8 +945,8 @@ mod tests {
         let mut view = IoSlice::new(b"prefixtext");
         view.advance(6);
         let storage = Arc::new(view);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -949,8 +957,8 @@ mod tests {
         let mut view = IoSliceMut::new(&mut source);
         view.advance(6);
         let storage = Arc::new(view);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
         assert_eq!(&source, b"prefixtext");
@@ -959,9 +967,9 @@ mod tests {
     #[test]
     fn try_into_string_arc_c_string_reuses_buffer_without_nul() {
         let storage = Arc::new(std::ffi::CString::new(b"text".as_slice()).unwrap());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -972,21 +980,21 @@ mod tests {
     #[test]
     fn try_into_string_arc_c_string_error_preserves_c_string() {
         let storage = Arc::new(std::ffi::CString::new(b"ok\xff".as_slice()).unwrap());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
 
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = StringBytes::try_into_string(storage).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert_eq!(value.as_bytes_with_nul().last(), Some(&0));
         assert_eq!(
             value.as_bytes_with_nul().len(),
-            StringBytes::as_bytes(&value).len() + 1
+            AsBytes::as_bytes(&value).len() + 1
         );
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
     }
 
     #[test]
@@ -997,9 +1005,9 @@ mod tests {
             source.extend_from_slice(input);
             let source_capacity = source.capacity();
             let storage = Arc::new(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = source_capacity;
-            let value = StringBytes::into_string_lossy(storage);
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -1019,7 +1027,7 @@ mod tests {
             let mut source = Vec::with_capacity(input.len() + 32);
             source.extend_from_slice(input);
             let storage = Arc::new(source);
-            let value = StringBytes::into_string_lossy(storage);
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
         }
     }
@@ -1031,8 +1039,8 @@ mod tests {
         let capacity = source.capacity();
         let storage = Arc::new(source);
         let weak = Arc::downgrade(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -1045,18 +1053,18 @@ mod tests {
     fn into_string_lossy_arc_vec_copies_with_another_strong_owner() {
         let owner = Arc::new(Vec::from(b"text".as_slice()));
         let storage = Arc::clone(&owner);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&owner), b"text");
+        assert_eq!(AsBytes::as_bytes(&owner), b"text");
     }
 
     #[test]
     fn into_string_lossy_arc_slice_unique_copies() {
         let storage = Arc::<[u8]>::from(b"text".as_slice());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -1065,18 +1073,18 @@ mod tests {
     fn into_string_lossy_arc_slice_shared_copies() {
         let storage = Arc::<[u8]>::from(b"text".as_slice());
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
     fn into_string_lossy_arc_str_unique_copies() {
         let storage = Arc::<str>::from("text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -1085,18 +1093,18 @@ mod tests {
     fn into_string_lossy_arc_str_shared_copies() {
         let storage = Arc::<str>::from("text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
     fn into_string_lossy_arc_c_str_unique_copies() {
         let storage = Arc::<CStr>::from(c"text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
@@ -1105,11 +1113,11 @@ mod tests {
     fn into_string_lossy_arc_c_str_shared_copies() {
         let storage = Arc::<CStr>::from(c"text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let value = StringBytes::into_string_lossy(storage);
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
@@ -1124,7 +1132,7 @@ mod tests {
             bytes: input,
             calls: &calls,
         });
-        let value = StringBytes::into_string_lossy(storage);
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(*calls.borrow(), ["to_string_lossy", "into_bytes"]);
         assert_eq!(value, "étext");
     }
@@ -1141,7 +1149,7 @@ mod tests {
             bytes: input,
             calls: &calls,
         });
-        assert_eq!(StringBytes::into_string_lossy(storage), "a�b");
+        assert_eq!(AsBytes::into_string_lossy(storage), "a�b");
         assert_eq!(*calls.borrow(), ["to_string_lossy"]);
     }
 
@@ -1158,7 +1166,7 @@ mod tests {
             calls: &calls,
         });
         let storage = Arc::clone(&owner);
-        let value = StringBytes::into_string_lossy(storage);
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(*calls.borrow(), ["to_string_lossy", "to_bytes"]);
         assert_eq!(value, "étext");
     }
@@ -1176,16 +1184,16 @@ mod tests {
             calls: &calls,
         });
         let storage = Arc::clone(&owner);
-        assert_eq!(StringBytes::into_string_lossy(storage), "a�b");
+        assert_eq!(AsBytes::into_string_lossy(storage), "a�b");
         assert_eq!(*calls.borrow(), ["to_string_lossy"]);
     }
 
     #[test]
     fn into_string_lossy_arc_c_string_reuses_buffer_without_nul() {
         let storage = Arc::new(std::ffi::CString::new(b"text".as_slice()).unwrap());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = StringBytes::into_string_lossy(storage);
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -1194,133 +1202,23 @@ mod tests {
     }
 
     #[test]
-    fn into_string_unchecked_arc_vec_reuses_buffer() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut source = Vec::with_capacity(input.len() + 32);
-            source.extend_from_slice(input);
-            let source_capacity = source.capacity();
-            let storage = Arc::new(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let capacity = source_capacity;
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::into_string_unchecked(storage) };
-            assert_eq!(value, expected);
-            assert_eq!(value.capacity(), capacity);
-            if capacity != 0 {
-                assert_eq!(value.as_ptr(), address);
-            }
-        }
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_vec_reuses_buffer_with_weak_reference() {
-        let mut source = Vec::with_capacity(32);
-        source.extend_from_slice(b"text");
-        let capacity = source.capacity();
-        let storage = Arc::new(source);
-        let weak = Arc::downgrade(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        if capacity != 0 {
-            assert_eq!(value.as_ptr(), address);
-        }
-        assert_eq!(value.capacity(), capacity);
-        assert!(weak.upgrade().is_none());
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_vec_copies_with_another_strong_owner() {
-        let owner = Arc::new(Vec::from(b"text".as_slice()));
-        let storage = Arc::clone(&owner);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&owner), b"text");
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_slice_unique_copies() {
-        let storage = Arc::<[u8]>::from(b"text".as_slice());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_slice_shared_copies() {
-        let storage = Arc::<[u8]>::from(b"text".as_slice());
-        let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_str_unique_copies() {
+    fn into_string_arc_str_unique_copies() {
         let storage = Arc::<str>::from("text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsStr::into_string(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
     }
 
     #[test]
-    fn into_string_unchecked_arc_str_shared_copies() {
+    fn into_string_arc_str_shared_copies() {
         let storage = Arc::<str>::from("text");
         let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
+        let address = AsBytes::as_bytes(&storage).as_ptr();
+        let value = AsStr::into_string(storage);
         assert_eq!(value, "text");
         assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_c_str_unique_copies() {
-        let storage = Arc::<CStr>::from(c"text");
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_c_str_shared_copies() {
-        let storage = Arc::<CStr>::from(c"text");
-        let other = Arc::clone(&storage);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        assert_ne!(value.as_ptr(), address);
-        assert_eq!(StringBytes::as_bytes(&other), b"text");
-    }
-
-    #[test]
-    fn into_string_unchecked_arc_c_string_reuses_buffer_without_nul() {
-        let storage = Arc::new(std::ffi::CString::new(b"text".as_slice()).unwrap());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
-        let capacity = 5;
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
-        assert_eq!(value, "text");
-        if capacity != 0 {
-            assert_eq!(value.as_ptr(), address);
-        }
-        assert_eq!(value.capacity(), capacity);
+        assert_eq!(AsBytes::as_bytes(&other), b"text");
     }
 
     #[test]
@@ -1329,7 +1227,7 @@ mod tests {
         source.extend_from_slice(b"text");
         let source_capacity = source.capacity();
         let storage = Arc::new(source);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
         let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -1345,7 +1243,7 @@ mod tests {
         source.extend_from_slice(b"text");
         let source_capacity = source.capacity();
         let storage = Arc::new(source);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
         let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
@@ -1361,7 +1259,7 @@ mod tests {
         source.extend_from_slice(b"ok\xff");
         let source_capacity = source.capacity();
         let storage = Arc::new(source);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
         let storage_address = std::ptr::from_ref(&*storage);
         let error = Sealed::arc_into_string(storage, Token).unwrap_err();
@@ -1369,10 +1267,64 @@ mod tests {
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
         assert_eq!(std::ptr::from_ref(&*value), storage_address);
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
         if capacity != 0 {
-            assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
         }
         assert_eq!(value.capacity(), capacity);
+    }
+    #[test]
+    fn into_string_arc_string_reuses_buffer_and_capacity() {
+        let mut source = String::with_capacity(64);
+        source.push_str("étext");
+        let address = source.as_ptr();
+        let capacity = source.capacity();
+        let storage = Arc::new(source);
+        let value = AsStr::into_string(storage);
+        assert_eq!(value, "étext");
+        assert_eq!(value.as_ptr(), address);
+        assert_eq!(value.capacity(), capacity);
+    }
+
+    #[test]
+    fn try_into_string_arc_string_reuses_buffer_through_as_bytes_bound() {
+        fn convert<T: AsBytes>(value: T) -> Result<String, crate::FromUtf8Error<T>> {
+            value.try_into_string()
+        }
+
+        let mut source = String::with_capacity(64);
+        source.push_str("étext");
+        let address = source.as_ptr();
+        let capacity = source.capacity();
+        let value = convert(Arc::new(source)).unwrap();
+        assert_eq!(value, "étext");
+        assert_eq!(value.as_ptr(), address);
+        assert_eq!(value.capacity(), capacity);
+    }
+
+    #[test]
+    fn into_string_arc_string_reuses_buffer_with_weak_reference() {
+        let mut source = String::with_capacity(64);
+        source.push_str("étext");
+        let address = source.as_ptr();
+        let capacity = source.capacity();
+        let storage = Arc::new(source);
+        let weak = Arc::downgrade(&storage);
+        let value = AsStr::into_string(storage);
+        assert_eq!(value, "étext");
+        assert_eq!(value.as_ptr(), address);
+        assert_eq!(value.capacity(), capacity);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn into_string_arc_string_copies_when_shared() {
+        let storage = Arc::new(String::from("étext"));
+        let shared = Arc::clone(&storage);
+        let value = AsStr::into_string(storage);
+        assert_eq!(value, "étext");
+        assert_ne!(value.as_ptr(), shared.as_ptr());
+        assert_eq!(&*shared, "étext");
+        assert_eq!(Arc::strong_count(&shared), 1);
     }
 }

@@ -1,15 +1,15 @@
 use std::borrow::Cow;
 
-use crate::impls::{impl_sealed_for_sized, impl_string_bytes};
-use crate::{FromUtf8Error, Utf8Error};
+use crate::impls::{impl_as_bytes, impl_sealed_for_sized};
+use crate::{AsStr, FromUtf8Error, Utf8Error};
 
-impl_string_bytes!(
+impl_as_bytes!(
     /// Borrows UTF-8 text from the borrowed or owned string without revalidation.
     ///
     /// Consuming conversions reuse an owned string's buffer and capacity,
     /// or clone a borrowed string. Copying conversions copy either variant.
     /// Checked string conversions always succeed, and
-    /// [`to_string_lossy`](crate::StringBytes::to_string_lossy) returns a borrowed string.
+    /// [`to_string_lossy`](crate::AsBytes::to_string_lossy) returns a borrowed string.
     Cow<'_, String> {
         /// Borrows the UTF-8 bytes of the borrowed or owned string.
         #[inline]
@@ -26,7 +26,7 @@ impl_string_bytes!(
         /// Borrows the string without checking UTF-8.
         #[inline]
         fn try_borrow_str(&self) -> Result<&str, Utf8Error> {
-            Ok(self.as_ref().as_str())
+            Ok(AsStr::as_str(self))
         }
 
         /// Copies the string without checking UTF-8.
@@ -44,12 +44,25 @@ impl_string_bytes!(
         /// Reuses an owned string or copies a borrowed string, without checking UTF-8.
         #[inline]
         fn try_into_string(self) -> Result<String, FromUtf8Error<Self>> {
-            Ok(self.into_owned())
+            Ok(AsStr::into_string(self))
         }
     }
 );
 
 impl_sealed_for_sized!(Cow<'_, String>);
+
+/// Borrows either variant; consuming reuses an owned string or clones a borrowed string.
+impl AsStr for Cow<'_, String> {
+    #[inline]
+    fn as_str(&self) -> &str {
+        self.as_ref().as_str()
+    }
+
+    #[inline]
+    fn into_string(self) -> String {
+        self.into_owned()
+    }
+}
 
 #[cfg(test)]
 // Cow<String> has its own implementation to exercise.
@@ -59,7 +72,34 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::{Sealed, StringBytes, Token};
+    use crate::{AsBytes, AsStr, Sealed, Token};
+
+    #[test]
+    fn as_str_cow_string_owned_matches_bytes_and_deref() {
+        for expected in ["", "text", "é说明", "\0e\u{301}"] {
+            let storage: Cow<'_, String> = Cow::Owned(String::from(expected));
+            let value = AsStr::as_str(&storage);
+            assert_eq!(value, expected);
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
+            let target = AsStr::as_str(std::ops::Deref::deref(&storage));
+            assert_eq!(target, value);
+            assert!(std::ptr::eq(value, target));
+        }
+    }
+
+    #[test]
+    fn as_str_cow_string_borrowed_matches_bytes_and_deref() {
+        for expected in ["", "text", "é说明", "\0e\u{301}"] {
+            let source = String::from(expected);
+            let storage: Cow<'_, String> = Cow::Borrowed(&source);
+            let value = AsStr::as_str(&storage);
+            assert_eq!(value, expected);
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
+            let target = AsStr::as_str(std::ops::Deref::deref(&storage));
+            assert_eq!(target, value);
+            assert!(std::ptr::eq(value, target));
+        }
+    }
 
     #[test]
     fn as_bytes_cow_string_borrowed_exposes_stable_contents() {
@@ -68,10 +108,10 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            assert_eq!(StringBytes::as_bytes(&storage).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage).as_ptr(), address);
         }
     }
 
@@ -82,8 +122,8 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let bytes = StringBytes::as_bytes(&storage);
-            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            let bytes = AsBytes::as_bytes(&storage);
+            let other = AsBytes::as_bytes(std::ops::Deref::deref(&storage));
             assert_eq!(bytes, input);
             assert_eq!(other, input);
             assert!(std::ptr::eq(bytes, other));
@@ -97,10 +137,10 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            assert_eq!(StringBytes::as_bytes(&storage).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage).as_ptr(), address);
         }
     }
 
@@ -111,8 +151,8 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let bytes = StringBytes::as_bytes(&storage);
-            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            let bytes = AsBytes::as_bytes(&storage);
+            let other = AsBytes::as_bytes(std::ops::Deref::deref(&storage));
             assert_eq!(bytes, input);
             assert_eq!(other, input);
             assert!(std::ptr::eq(bytes, other));
@@ -126,13 +166,13 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let mut bytes = StringBytes::to_bytes(&storage);
+            let mut bytes = AsBytes::to_bytes(&storage);
             assert_eq!(bytes, input);
             if !bytes.is_empty() {
-                assert_ne!(bytes.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(bytes.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
                 bytes[0] ^= 0xff;
             }
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -143,13 +183,13 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let mut bytes = StringBytes::to_bytes(&storage);
+            let mut bytes = AsBytes::to_bytes(&storage);
             assert_eq!(bytes, input);
             if !bytes.is_empty() {
-                assert_ne!(bytes.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(bytes.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
                 bytes[0] ^= 0xff;
             }
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -160,8 +200,8 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let bytes = StringBytes::into_bytes(storage);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let bytes = AsBytes::into_bytes(storage);
             assert_eq!(bytes, input);
             if !input.is_empty() {
                 assert_ne!(bytes.as_ptr(), address);
@@ -176,9 +216,9 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let bytes = StringBytes::into_bytes(storage);
+            let bytes = AsBytes::into_bytes(storage);
             assert_eq!(bytes, input);
             assert_eq!(bytes.capacity(), capacity);
             if capacity != 0 {
@@ -193,12 +233,9 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let value = StringBytes::try_borrow_str(&storage).unwrap();
+            let value = AsBytes::try_borrow_str(&storage).unwrap();
             assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
         }
     }
 
@@ -208,44 +245,9 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let value = StringBytes::try_borrow_str(&storage).unwrap();
+            let value = AsBytes::try_borrow_str(&storage).unwrap();
             assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
-        }
-    }
-
-    #[test]
-    fn borrow_str_unchecked_cow_string_borrowed_borrows_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let mut source = String::with_capacity(expected.len() + 32);
-            source.push_str(expected);
-            let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::borrow_str_unchecked(&storage) };
-            assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
-        }
-    }
-
-    #[test]
-    fn borrow_str_unchecked_cow_string_owned_borrows_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let mut source = String::with_capacity(expected.len() + 32);
-            source.push_str(expected);
-            let storage: Cow<'_, String> = Cow::Owned(source);
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::borrow_str_unchecked(&storage) };
-            assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
         }
     }
 
@@ -256,13 +258,13 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let mut value = StringBytes::try_to_string(&storage).unwrap();
+            let mut value = AsBytes::try_to_string(&storage).unwrap();
             assert_eq!(value, expected);
             if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(value.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
             }
             value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -273,13 +275,13 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let mut value = StringBytes::try_to_string(&storage).unwrap();
+            let mut value = AsBytes::try_to_string(&storage).unwrap();
             assert_eq!(value, expected);
             if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(value.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
             }
             value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -289,15 +291,12 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Borrowed(_)));
             assert_eq!(value, expected);
             // Empty buffers may borrow the standard library's static empty string.
             if !value.is_empty() {
-                assert!(std::ptr::eq(
-                    value.as_bytes(),
-                    StringBytes::as_bytes(&storage)
-                ));
+                assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
             }
         }
     }
@@ -308,52 +307,13 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Borrowed(_)));
             assert_eq!(value, expected);
             // Empty buffers may borrow the standard library's static empty string.
             if !value.is_empty() {
-                assert!(std::ptr::eq(
-                    value.as_bytes(),
-                    StringBytes::as_bytes(&storage)
-                ));
+                assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
             }
-        }
-    }
-
-    #[test]
-    fn to_string_unchecked_cow_string_borrowed_copies_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut source = String::with_capacity(expected.len() + 32);
-            source.push_str(expected);
-            let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            // SAFETY: these test literals are valid UTF-8.
-            let mut value = unsafe { StringBytes::to_string_unchecked(&storage) };
-            assert_eq!(value, expected);
-            if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
-            }
-            value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-        }
-    }
-
-    #[test]
-    fn to_string_unchecked_cow_string_owned_copies_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut source = String::with_capacity(expected.len() + 32);
-            source.push_str(expected);
-            let storage: Cow<'_, String> = Cow::Owned(source);
-            // SAFETY: these test literals are valid UTF-8.
-            let mut value = unsafe { StringBytes::to_string_unchecked(&storage) };
-            assert_eq!(value, expected);
-            if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
-            }
-            value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
         }
     }
 
@@ -364,8 +324,8 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let value = StringBytes::try_into_string(storage).unwrap();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             if !input.is_empty() {
                 assert_ne!(value.as_ptr(), address);
@@ -379,9 +339,9 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let value = StringBytes::try_into_string(storage).unwrap();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -397,8 +357,8 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let value = StringBytes::into_string_lossy(storage);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
             if !input.is_empty() {
                 assert_ne!(value.as_ptr(), address);
@@ -412,9 +372,9 @@ mod tests {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let value = StringBytes::into_string_lossy(storage);
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -424,15 +384,14 @@ mod tests {
     }
 
     #[test]
-    fn into_string_unchecked_cow_string_borrowed_copies_storage() {
+    fn into_string_cow_string_borrowed_copies_storage() {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Borrowed(&source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::into_string_unchecked(storage) };
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let value = AsStr::into_string(storage);
             assert_eq!(value, expected);
             if !input.is_empty() {
                 assert_ne!(value.as_ptr(), address);
@@ -441,15 +400,14 @@ mod tests {
     }
 
     #[test]
-    fn into_string_unchecked_cow_string_owned_reuses_buffer() {
+    fn into_string_cow_string_owned_reuses_buffer() {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let mut source = String::with_capacity(expected.len() + 32);
             source.push_str(expected);
             let storage: Cow<'_, String> = Cow::Owned(source);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::into_string_unchecked(storage) };
+            let value = AsStr::into_string(storage);
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -461,7 +419,7 @@ mod tests {
     #[test]
     fn box_into_bytes_owned_cow_string_reuses_inner_buffer() {
         let storage: Box<Cow<'static, String>> = Box::new(Cow::Owned(String::from("text")));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -474,7 +432,7 @@ mod tests {
     #[test]
     fn rc_into_bytes_owned_cow_string_reuses_inner_buffer() {
         let storage: Rc<Cow<'static, String>> = Rc::new(Cow::Owned(String::from("text")));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::rc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -487,7 +445,7 @@ mod tests {
     #[test]
     fn arc_into_bytes_owned_cow_string_reuses_inner_buffer() {
         let storage: Arc<Cow<'static, String>> = Arc::new(Cow::Owned(String::from("text")));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -500,7 +458,7 @@ mod tests {
     #[test]
     fn box_into_string_owned_cow_string_reuses_inner_buffer() {
         let storage: Box<Cow<'static, String>> = Box::new(Cow::Owned(String::from("text")));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
@@ -513,7 +471,7 @@ mod tests {
     #[test]
     fn rc_into_string_owned_cow_string_reuses_inner_buffer() {
         let storage: Rc<Cow<'static, String>> = Rc::new(Cow::Owned(String::from("text")));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
@@ -526,7 +484,7 @@ mod tests {
     #[test]
     fn arc_into_string_owned_cow_string_reuses_inner_buffer() {
         let storage: Arc<Cow<'static, String>> = Arc::new(Cow::Owned(String::from("text")));
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");

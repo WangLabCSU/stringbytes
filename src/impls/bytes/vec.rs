@@ -1,10 +1,10 @@
-use crate::impls::{impl_sealed_for_sized, impl_string_bytes};
+use crate::impls::{impl_as_bytes, impl_sealed_for_sized};
 
-impl_string_bytes!(
+impl_as_bytes!(
     /// Uses the vector's initialized bytes, excluding spare capacity.
     ///
-    /// [`into_bytes`](crate::StringBytes::into_bytes) returns the vector unchanged.
-    /// [`try_into_string`](crate::StringBytes::try_into_string) validates UTF-8 and
+    /// [`into_bytes`](crate::AsBytes::into_bytes) returns the vector unchanged.
+    /// [`try_into_string`](crate::AsBytes::try_into_string) validates UTF-8 and
     /// keeps the buffer and capacity, including when conversion returns an error.
     /// Checked borrowing and copying conversions also validate UTF-8.
     Vec<u8> {
@@ -30,7 +30,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::{Sealed, StringBytes, Token};
+    use crate::{AsBytes, Sealed, Token};
 
     #[test]
     fn as_bytes_vec_exposes_stable_contents() {
@@ -46,10 +46,10 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-            assert_eq!(StringBytes::as_bytes(&storage).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            assert_eq!(AsBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage).as_ptr(), address);
         }
     }
 
@@ -67,7 +67,7 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let bytes = StringBytes::as_bytes(&storage);
+            let bytes = AsBytes::as_bytes(&storage);
             let other = AsRef::<[u8]>::as_ref(&storage);
             assert_eq!(bytes, input);
             assert_eq!(other, input);
@@ -89,8 +89,8 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let bytes = StringBytes::as_bytes(&storage);
-            let other = StringBytes::as_bytes(std::ops::Deref::deref(&storage));
+            let bytes = AsBytes::as_bytes(&storage);
+            let other = AsBytes::as_bytes(std::ops::Deref::deref(&storage));
             assert_eq!(bytes, input);
             assert_eq!(other, input);
             assert!(std::ptr::eq(bytes, other));
@@ -102,15 +102,15 @@ mod tests {
         let input = *b"text";
         let mut storage = Vec::with_capacity(input.len() + 32);
         storage.extend_from_slice(&input);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         {
             let bytes = AsMut::<[u8]>::as_mut(&mut storage);
             assert_eq!(bytes, b"text");
             assert_eq!(bytes.as_ptr(), address);
             bytes[0] = b'n';
         }
-        assert_eq!(StringBytes::as_bytes(&storage), b"next");
-        assert_eq!(StringBytes::as_bytes(&storage).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&storage), b"next");
+        assert_eq!(AsBytes::as_bytes(&storage).as_ptr(), address);
     }
 
     #[test]
@@ -127,13 +127,13 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let mut bytes = StringBytes::to_bytes(&storage);
+            let mut bytes = AsBytes::to_bytes(&storage);
             assert_eq!(bytes, input);
             if !bytes.is_empty() {
-                assert_ne!(bytes.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(bytes.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
                 bytes[0] ^= 0xff;
             }
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -151,9 +151,9 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let bytes = StringBytes::into_bytes(storage);
+            let bytes = AsBytes::into_bytes(storage);
             assert_eq!(bytes, input);
             assert_eq!(bytes.capacity(), capacity);
             if capacity != 0 {
@@ -166,7 +166,7 @@ mod tests {
     fn into_bytes_empty_vec_without_capacity() {
         let storage = Vec::<u8>::new();
         let capacity = 0;
-        let value = StringBytes::into_bytes(storage);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"");
         assert_eq!(value.capacity(), capacity);
     }
@@ -177,12 +177,9 @@ mod tests {
             let input = expected.as_bytes();
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let value = StringBytes::try_borrow_str(&storage).unwrap();
+            let value = AsBytes::try_borrow_str(&storage).unwrap();
             assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
         }
     }
 
@@ -196,26 +193,10 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let error = StringBytes::try_borrow_str(&storage).unwrap_err();
+            let error = AsBytes::try_borrow_str(&storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-        }
-    }
-
-    #[test]
-    fn borrow_str_unchecked_vec_borrows_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut storage = Vec::with_capacity(input.len() + 32);
-            storage.extend_from_slice(input);
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::borrow_str_unchecked(&storage) };
-            assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -225,13 +206,13 @@ mod tests {
             let input = expected.as_bytes();
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let mut value = StringBytes::try_to_string(&storage).unwrap();
+            let mut value = AsBytes::try_to_string(&storage).unwrap();
             assert_eq!(value, expected);
             if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(value.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
             }
             value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -245,10 +226,10 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let error = StringBytes::try_to_string(&storage).unwrap_err();
+            let error = AsBytes::try_to_string(&storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -258,15 +239,12 @@ mod tests {
             let input = expected.as_bytes();
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Borrowed(_)));
             assert_eq!(value, expected);
             // Empty buffers may borrow the standard library's static empty string.
             if !value.is_empty() {
-                assert!(std::ptr::eq(
-                    value.as_bytes(),
-                    StringBytes::as_bytes(&storage)
-                ));
+                assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
             }
         }
     }
@@ -281,27 +259,10 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Owned(_)));
             assert_eq!(value, expected);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-        }
-    }
-
-    #[test]
-    fn to_string_unchecked_vec_copies_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut storage = Vec::with_capacity(input.len() + 32);
-            storage.extend_from_slice(input);
-            // SAFETY: these test literals are valid UTF-8.
-            let mut value = unsafe { StringBytes::to_string_unchecked(&storage) };
-            assert_eq!(value, expected);
-            if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
-            }
-            value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -311,9 +272,9 @@ mod tests {
             let input = expected.as_bytes();
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let value = StringBytes::try_into_string(storage).unwrap();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -332,16 +293,16 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let error = StringBytes::try_into_string(storage).unwrap_err();
+            let error = AsBytes::try_into_string(storage).unwrap_err();
             assert_eq!(error.utf8_error().valid_up_to(), valid_up_to);
             assert_eq!(error.utf8_error().error_len(), error_len);
             let bytes = error.into_inner();
-            assert_eq!(StringBytes::as_bytes(&bytes), input);
+            assert_eq!(AsBytes::as_bytes(&bytes), input);
             assert_eq!(bytes.capacity(), capacity);
             if capacity != 0 {
-                assert_eq!(StringBytes::as_bytes(&bytes).as_ptr(), address);
+                assert_eq!(AsBytes::as_bytes(&bytes).as_ptr(), address);
             }
         }
     }
@@ -350,7 +311,7 @@ mod tests {
     fn try_into_string_empty_vec_without_capacity() {
         let storage = Vec::<u8>::new();
         let capacity = 0;
-        let value = StringBytes::try_into_string(storage).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "");
         assert_eq!(value.capacity(), capacity);
     }
@@ -361,9 +322,9 @@ mod tests {
             let input = expected.as_bytes();
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = storage.capacity();
-            let value = StringBytes::into_string_lossy(storage);
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -382,7 +343,7 @@ mod tests {
         ] {
             let mut storage = Vec::with_capacity(input.len() + 32);
             storage.extend_from_slice(input);
-            let value = StringBytes::into_string_lossy(storage);
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
         }
     }
@@ -391,35 +352,7 @@ mod tests {
     fn into_string_lossy_empty_vec_without_capacity() {
         let storage = Vec::<u8>::new();
         let capacity = 0;
-        let value = StringBytes::into_string_lossy(storage);
-        assert_eq!(value, "");
-        assert_eq!(value.capacity(), capacity);
-    }
-
-    #[test]
-    fn into_string_unchecked_vec_reuses_buffer() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let mut storage = Vec::with_capacity(input.len() + 32);
-            storage.extend_from_slice(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let capacity = storage.capacity();
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::into_string_unchecked(storage) };
-            assert_eq!(value, expected);
-            assert_eq!(value.capacity(), capacity);
-            if capacity != 0 {
-                assert_eq!(value.as_ptr(), address);
-            }
-        }
-    }
-
-    #[test]
-    fn into_string_unchecked_empty_vec_without_capacity() {
-        let storage = Vec::<u8>::new();
-        let capacity = 0;
-        // SAFETY: the storage contains the valid UTF-8 literal above.
-        let value = unsafe { StringBytes::into_string_unchecked(storage) };
+        let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "");
         assert_eq!(value.capacity(), capacity);
     }
@@ -427,7 +360,7 @@ mod tests {
     #[test]
     fn box_into_bytes_vec_reuses_inner_buffer() {
         let storage: Box<Vec<u8>> = Box::new(vec![b't', b'e', b'x', b't']);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::box_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -440,7 +373,7 @@ mod tests {
     #[test]
     fn rc_into_bytes_vec_reuses_inner_buffer() {
         let storage: Rc<Vec<u8>> = Rc::new(vec![b't', b'e', b'x', b't']);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::rc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -453,7 +386,7 @@ mod tests {
     #[test]
     fn arc_into_bytes_vec_reuses_inner_buffer() {
         let storage: Arc<Vec<u8>> = Arc::new(vec![b't', b'e', b'x', b't']);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::arc_into_bytes(storage, Token);
         assert_eq!(value, b"text");
@@ -466,7 +399,7 @@ mod tests {
     #[test]
     fn box_into_string_vec_reuses_inner_buffer() {
         let storage: Box<Vec<u8>> = Box::new(vec![b't', b'e', b'x', b't']);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::box_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
@@ -479,7 +412,7 @@ mod tests {
     #[test]
     fn rc_into_string_vec_reuses_inner_buffer() {
         let storage: Rc<Vec<u8>> = Rc::new(vec![b't', b'e', b'x', b't']);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::rc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");
@@ -492,7 +425,7 @@ mod tests {
     #[test]
     fn arc_into_string_vec_reuses_inner_buffer() {
         let storage: Arc<Vec<u8>> = Arc::new(vec![b't', b'e', b'x', b't']);
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
         let value = Sealed::arc_into_string(storage, Token).unwrap();
         assert_eq!(value, "text");

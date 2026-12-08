@@ -2,18 +2,18 @@
 
 use std::fmt;
 
-use crate::StringBytes;
+use crate::AsBytes;
 
 /// An error returned when a byte sequence is not valid UTF-8.
 ///
 /// The position and length have the same meaning as in [`std::str::Utf8Error`].
-/// [`StringBytes::try_borrow_str`] and [`StringBytes::try_to_string`] return this
+/// [`AsBytes::try_borrow_str`] and [`AsBytes::try_to_string`] return this
 /// type with or without the `simd` feature.
 ///
 /// # Examples
 ///
 /// ```
-/// use stringbytes::StringBytes;
+/// use stringbytes::AsBytes;
 ///
 /// let error = b"hi\xff".try_borrow_str().unwrap_err();
 /// assert_eq!(error.valid_up_to(), 2);
@@ -99,7 +99,7 @@ impl std::error::Error for Utf8Error {}
 /// # Examples
 ///
 /// ```
-/// use stringbytes::StringBytes;
+/// use stringbytes::AsBytes;
 ///
 /// let bytes = Box::<[u8]>::from(b"hi\xff".as_slice());
 /// let address = bytes.as_ptr();
@@ -164,7 +164,7 @@ impl<T> FromUtf8Error<T> {
     }
 }
 
-impl<T: StringBytes> FromUtf8Error<T> {
+impl<T: AsBytes> FromUtf8Error<T> {
     /// Borrows the bytes that could not be converted into a string.
     #[must_use]
     #[inline]
@@ -173,7 +173,7 @@ impl<T: StringBytes> FromUtf8Error<T> {
     }
 
     /// Converts the original value into bytes, following
-    /// [`StringBytes::into_bytes`]'s allocation and copying rules.
+    /// [`AsBytes::into_bytes`]'s allocation and copying rules.
     ///
     /// Use [`into_inner`](Self::into_inner) to recover the original type instead.
     #[must_use]
@@ -193,9 +193,9 @@ impl From<std::string::FromUtf8Error> for FromUtf8Error<Vec<u8>> {
     }
 }
 
-// Formatting the byte view keeps generic StringBytes callers from needing an
+// Formatting the byte view keeps generic AsBytes callers from needing an
 // additional Debug bound on their storage type.
-impl<T: StringBytes> fmt::Debug for FromUtf8Error<T> {
+impl<T: AsBytes> fmt::Debug for FromUtf8Error<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FromUtf8Error")
             .field("bytes", &self.as_bytes())
@@ -211,7 +211,7 @@ impl<T> fmt::Display for FromUtf8Error<T> {
     }
 }
 
-impl<T: StringBytes> std::error::Error for FromUtf8Error<T> {
+impl<T: AsBytes> std::error::Error for FromUtf8Error<T> {
     #[inline]
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
@@ -221,7 +221,7 @@ impl<T: StringBytes> std::error::Error for FromUtf8Error<T> {
 #[cfg(test)]
 mod tests {
     use super::{FromUtf8Error, Utf8Error};
-    use crate::StringBytes;
+    use crate::AsBytes;
 
     #[test]
     fn utf8_error_from_std_preserves_positions_and_lengths() {
@@ -386,7 +386,7 @@ mod tests {
     fn from_utf8_error_debug_works_with_storage_without_debug() {
         struct Storage;
         impl crate::Sealed for Storage {}
-        impl StringBytes for Storage {
+        impl AsBytes for Storage {
             fn as_bytes(&self) -> &[u8] {
                 b"ok\xff"
             }

@@ -7,13 +7,13 @@ mod rc;
 
 // A blanket Deref implementation could expose different bytes on each call.
 // Limit delegation to the pointer types below.
-macro_rules! impl_string_bytes_for_pointer {
+macro_rules! impl_as_bytes_for_pointer {
     ($(#[$attr:meta])* $pointer:ty => $into_bytes:ident $(($token:expr))? $(, $into_string:ident)? $(,)?) => {
         // Delegate conversions when this pointer is itself owned by another.
-        $crate::impls::impl_sealed_for_sized!([T: $crate::StringBytes + ?Sized]; $pointer);
+        $crate::impls::impl_sealed_for_sized!([T: $crate::AsBytes + ?Sized]; $pointer);
 
         $(#[$attr])*
-        impl<T: $crate::StringBytes + ?Sized> $crate::StringBytes for $pointer {
+        impl<T: $crate::AsBytes + ?Sized> $crate::AsBytes for $pointer {
             /// Borrows the bytes exposed by the pointed-to value.
             #[inline]
             fn as_bytes(&self) -> &[u8] {
@@ -84,4 +84,4 @@ macro_rules! impl_string_bytes_for_pointer {
     };
 }
 
-use impl_string_bytes_for_pointer;
+use impl_as_bytes_for_pointer;

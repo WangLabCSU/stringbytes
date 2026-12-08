@@ -1,17 +1,50 @@
-//! `stringbytes` provides a common interface for string and byte-buffer storage.
+//! `stringbytes` provides traits for string and byte storage.
 //!
-//! The [`StringBytes`] trait can be used as a bound on the storage parameter of
-//! generic string and byte-buffer types.
+//! [`AsBytes`] provides byte access and conversions for both byte buffers and
+//! strings. [`AsStr`] provides direct string access and conversions for string
+//! types. Both support borrowed, owned, and shared storage.
 //!
-//! Both borrowed and owned storage are supported, including shared buffers.
-//! See the [supported types](StringBytes#foreign-impls) for the full list.
+//! # Choosing a bound
+//!
+//! Use [`AsBytes`] for byte buffers and strings:
+//!
+//! ```
+//! use stringbytes::{AsBytes, Utf8Error};
+//!
+//! fn print_text<T: AsBytes>(value: T) -> Result<(), Utf8Error> {
+//!     println!("{}", value.try_borrow_str()?);
+//!     Ok(())
+//! }
+//!
+//! print_text(b"hello".to_vec())?;
+//! print_text(String::from("hello"))?;
+//! # Ok::<(), Utf8Error>(())
+//! ```
+//!
+//! Use [`AsStr`] for string types:
+//!
+//! ```
+//! use std::sync::Arc;
+//! use stringbytes::AsStr;
+//!
+//! fn print_text<T: AsStr>(value: T) {
+//!     println!("{}", value.as_str());
+//! }
+//!
+//! print_text("hello");
+//! print_text(Arc::new(String::from("hello")));
+//! ```
+//!
+//! See the supported types for [`AsBytes`](AsBytes#foreign-impls) and
+//! [`AsStr`](AsStr#foreign-impls).
 //!
 //! Implementations expose a consistent byte sequence. Byte conversions and
 //! successful checked string conversions preserve that sequence.
-//! The bytes need not be valid UTF-8; validation is performed when needed to
-//! borrow them as [`&str`](prim@str) or convert them into a [`String`].
-//! Unchecked conversions let callers uphold UTF-8 validity themselves.
-//! Lossy conversions follow the same behavior as [`String::from_utf8_lossy`].
+//! Consuming conversions reuse allocations where possible.
+//!
+//! String types skip UTF-8 validation even through an [`AsBytes`] bound.
+//! Lossy conversions follow the same behavior as [`String::from_utf8_lossy`]
+//! and may change the bytes.
 //!
 //! # Features
 //!
@@ -25,7 +58,7 @@
 //!
 //! ```rust
 //! use std::borrow::Cow;
-//! use stringbytes::StringBytes;
+//! use stringbytes::AsBytes;
 //!
 //! let bytes: &[u8] = b"hello";
 //! assert_eq!(bytes.as_bytes(), b"hello");
@@ -33,25 +66,18 @@
 //! // Validate UTF-8 and borrow a string slice without copying.
 //! assert_eq!(bytes.try_borrow_str()?, "hello");
 //!
-//! // SAFETY: the bytes come from a UTF-8 string literal.
-//! let text = unsafe { bytes.borrow_str_unchecked() };
-//! assert_eq!(text, "hello");
-//!
 //! // Lossy conversion borrows valid UTF-8 and replaces invalid UTF-8 as needed.
 //! assert!(matches!(bytes.to_string_lossy(), Cow::Borrowed("hello")));
 //! let invalid: &[u8] = b"he\xfflo";
 //! assert_eq!(invalid.to_string_lossy(), "he�lo");
 //!
-//! // SAFETY: bytes still contains the UTF-8 literal above; copy without validation.
-//! let string = unsafe { bytes.to_string_unchecked() };
-//! assert_eq!(string, "hello");
 //! # Ok::<(), stringbytes::Utf8Error>(())
 //! ```
 //!
 //! ## `Vec<u8>`
 //!
 //! ```rust
-//! use stringbytes::StringBytes;
+//! use stringbytes::AsBytes;
 //!
 //! let bytes = b"hello".to_vec();
 //! let address = bytes.as_ptr();
@@ -62,21 +88,17 @@
 //! assert_eq!(string.as_ptr(), address);
 //!
 //! // Convert back to bytes, keeping the same allocation.
-//! let bytes = StringBytes::into_bytes(string);
+//! let bytes = AsBytes::into_bytes(string);
 //! assert_eq!(bytes, b"hello");
 //! assert_eq!(bytes.as_ptr(), address);
 //!
-//! // SAFETY: these bytes came from a String and have not been modified.
-//! let string = unsafe { bytes.into_string_unchecked() };
-//! assert_eq!(string, "hello");
-//! assert_eq!(string.as_ptr(), address);
 //! # Ok::<(), stringbytes::FromUtf8Error<Vec<u8>>>(())
 //! ```
 //!
 //! ## `Box<[u8]>`
 //!
 //! ```rust
-//! use stringbytes::StringBytes;
+//! use stringbytes::AsBytes;
 //!
 //! let bytes = Box::<[u8]>::from("hello".as_bytes());
 //!
@@ -94,20 +116,19 @@
 //! ## `&str`
 //!
 //! ```rust
-//! use stringbytes::StringBytes;
+//! use stringbytes::AsStr;
 //!
 //! let text: &str = "hello";
 //!
 //! // Copy the borrowed string without checking UTF-8 again.
-//! let string = text.try_to_string()?;
+//! let string = text.into_string();
 //! assert_eq!(string, text);
-//! # Ok::<(), stringbytes::Utf8Error>(())
 //! ```
 //!
 //! ## `String`
 //!
 //! ```rust
-//! use stringbytes::StringBytes;
+//! use stringbytes::{AsBytes, AsStr};
 //!
 //! let string = String::from("hello");
 //! let address = string.as_ptr();
@@ -118,17 +139,16 @@
 //! assert_eq!(bytes, b"hello");
 //!
 //! // Consume the string, keeping its allocation and capacity.
-//! let string = string.try_into_string()?;
+//! let string = string.into_string();
 //! assert_eq!(string, "hello");
 //! assert_eq!(string.as_ptr(), address);
 //! assert_eq!(string.capacity(), capacity);
-//! # Ok::<(), stringbytes::FromUtf8Error<String>>(())
 //! ```
 //!
 //! ## `&CStr`
 //!
 //! ```rust
-//! use stringbytes::StringBytes;
+//! use stringbytes::AsBytes;
 //!
 //! let text = c"hello";
 //!
@@ -136,7 +156,7 @@
 //! assert_eq!(text.try_borrow_str()?, "hello");
 //!
 //! // CStr::to_bytes borrows a slice; the trait method copies into a vector.
-//! let bytes: Vec<u8> = StringBytes::to_bytes(text);
+//! let bytes: Vec<u8> = AsBytes::to_bytes(text);
 //! assert_eq!(bytes, b"hello");
 //! # Ok::<(), stringbytes::Utf8Error>(())
 //! ```
@@ -145,7 +165,7 @@
 //!
 //! ```rust
 //! use std::ffi::CString;
-//! use stringbytes::StringBytes;
+//! use stringbytes::AsBytes;
 //!
 //! let text = CString::from(c"hello");
 //! let address = text.as_bytes().as_ptr();
@@ -175,10 +195,9 @@ use sealed::{Sealed, Token};
 
 /// A common interface for string and byte-buffer storage.
 ///
-/// Types implementing [`StringBytes`] can be used as the storage parameter of
-/// generic string and byte-buffer types. Implementations expose a consistent
-/// byte sequence. Byte conversions and successful checked string conversions
-/// preserve that sequence.
+/// Implementations expose a consistent byte sequence. Byte conversions and
+/// successful checked string conversions preserve it, so a record can retain
+/// its byte ranges when converting its storage.
 ///
 /// The bytes need not be valid UTF-8. [`as_bytes`](Self::as_bytes) borrows them
 /// directly, [`to_bytes`](Self::to_bytes) copies them, and
@@ -191,8 +210,10 @@ use sealed::{Sealed, Token};
 /// [`try_into_string`](Self::try_into_string) to consume the value and reuse its
 /// allocation where possible.
 ///
-/// The unchecked methods skip UTF-8 validation and require the caller to
-/// guarantee validity. [`to_string_lossy`](Self::to_string_lossy) and
+/// Types that guarantee UTF-8 also implement [`AsStr`]. Their checked string
+/// conversions always succeed without validating the bytes again.
+///
+/// [`to_string_lossy`](Self::to_string_lossy) and
 /// [`into_string_lossy`](Self::into_string_lossy) follow the behavior of
 /// [`String::from_utf8_lossy`].
 ///
@@ -210,19 +231,16 @@ use sealed::{Sealed, Token};
 ///   [`as_bytes`](Self::as_bytes).
 /// - If [`AsMut<[u8]>`](AsMut) is implemented, it mutably borrows that same slice.
 /// - If [`Deref`](std::ops::Deref) is implemented, its
-///   [`Target`](std::ops::Deref::Target) also implements [`StringBytes`].
+///   [`Target`](std::ops::Deref::Target) also implements [`AsBytes`].
 ///   Calling [`as_bytes`](Self::as_bytes) on `self` or its dereference target
 ///   borrows the same slice.
 /// - [`Self::to_bytes`] and [`Self::into_bytes`] preserve the bytes returned by
 ///   [`as_bytes`](Self::as_bytes).
 /// - Successful calls to [`Self::try_borrow_str`], [`Self::try_to_string`], and
 ///   [`Self::try_into_string`] preserve the bytes returned by [`as_bytes`](Self::as_bytes).
-/// - [`Self::borrow_str_unchecked`], [`Self::to_string_unchecked`], and
-///   [`Self::into_string_unchecked`] preserve those bytes when their safety
-///   requirements are met.
 ///
 /// The rules for [`AsRef`], [`AsMut`], and [`Deref`](std::ops::Deref) apply only
-/// when those traits are implemented; they are not required by [`StringBytes`].
+/// when those traits are implemented; they are not required by [`AsBytes`].
 ///
 /// # Dyn compatibility
 ///
@@ -231,7 +249,7 @@ use sealed::{Sealed, Token};
 /// In older versions of Rust, dyn compatibility was called "object safety".
 ///
 /// [dyn compatible]: https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility
-pub trait StringBytes: Sealed {
+pub trait AsBytes: Sealed {
     /// Returns a borrowed view of the underlying bytes.
     ///
     /// This method does not allocate, copy, or validate UTF-8. The returned
@@ -240,7 +258,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let bytes = [b'a', 0xff];
     /// assert_eq!(bytes.as_bytes(), b"a\xff");
@@ -255,7 +273,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let text = String::from("hello");
     /// let bytes = text.to_bytes();
@@ -275,7 +293,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let bytes = vec![b'a', 0xff];
     /// let address = bytes.as_ptr();
@@ -305,7 +323,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let bytes = b"hello";
     /// assert_eq!(bytes.try_borrow_str()?, "hello");
@@ -325,29 +343,6 @@ pub trait StringBytes: Sealed {
         }
     }
 
-    /// Borrows the bytes as a string slice without checking UTF-8.
-    ///
-    /// This method does not allocate or copy.
-    ///
-    /// # Safety
-    ///
-    /// The bytes returned by [`as_bytes`](Self::as_bytes) must be valid UTF-8.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use stringbytes::StringBytes;
-    ///
-    /// let bytes = b"hello";
-    /// // SAFETY: the bytes come from a UTF-8 string literal.
-    /// assert_eq!(unsafe { bytes.borrow_str_unchecked() }, "hello");
-    /// ```
-    #[inline]
-    unsafe fn borrow_str_unchecked(&self) -> &str {
-        // SAFETY: the caller guarantees that as_bytes returns valid UTF-8.
-        unsafe { str::from_utf8_unchecked(self.as_bytes()) }
-    }
-
     /// Copies the bytes into a [`String`], leaving `self` unchanged.
     ///
     /// Checks UTF-8 when needed, before copying. Invalid input returns an error
@@ -361,7 +356,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let bytes = vec![b'h', b'i'];
     /// let text = bytes.try_to_string()?;
@@ -385,7 +380,7 @@ pub trait StringBytes: Sealed {
     ///
     /// ```
     /// use std::borrow::Cow;
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// assert!(matches!(b"hello".to_string_lossy(), Cow::Borrowed("hello")));
     /// assert_eq!(b"a\xffb".to_string_lossy(), "a�b");
@@ -420,31 +415,6 @@ pub trait StringBytes: Sealed {
         }
     }
 
-    /// Copies the bytes into a [`String`] without checking UTF-8.
-    ///
-    /// Leaves `self` unchanged, following the copying rules of
-    /// [`to_bytes`](Self::to_bytes).
-    ///
-    /// # Safety
-    ///
-    /// The bytes returned by [`as_bytes`](Self::as_bytes) must be valid UTF-8.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use stringbytes::StringBytes;
-    ///
-    /// let bytes = b"hello";
-    /// // SAFETY: the bytes come from a UTF-8 string literal.
-    /// let text = unsafe { bytes.to_string_unchecked() };
-    /// assert_eq!(text, "hello");
-    /// ```
-    #[inline]
-    unsafe fn to_string_unchecked(&self) -> String {
-        // SAFETY: to_bytes preserves the bytes the caller guarantees are UTF-8.
-        unsafe { String::from_utf8_unchecked(self.to_bytes()) }
-    }
-
     /// Converts `self` into a [`String`], consuming the value.
     ///
     /// On success, follows the allocation and copying rules of
@@ -459,7 +429,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let bytes = Box::<[u8]>::from("hello".as_bytes());
     /// assert_eq!(bytes.try_into_string()?, "hello");
@@ -496,7 +466,7 @@ pub trait StringBytes: Sealed {
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use stringbytes::AsBytes;
     ///
     /// let bytes = b"a\xffb".to_vec();
     /// let text = bytes.into_string_lossy();
@@ -518,33 +488,86 @@ pub trait StringBytes: Sealed {
             }
         }
     }
+}
 
-    /// Converts `self` into a [`String`] without checking UTF-8.
+/// A common interface for string storage.
+///
+/// Supports string types such as [`str`](prim@str) and [`String`].
+///
+/// [`as_str`](Self::as_str) borrows the same bytes as [`AsBytes::as_bytes`],
+/// without allocating or copying. [`into_string`](Self::into_string) consumes
+/// the value, preserving its bytes and reusing its allocation where possible.
+/// Neither method validates UTF-8.
+///
+/// Byte containers require validation even when their current contents happen
+/// to be valid UTF-8; they do not implement this trait:
+///
+/// ```compile_fail,E0277
+/// use stringbytes::AsStr;
+///
+/// fn text<T: AsStr>(value: T) -> String {
+///     value.into_string()
+/// }
+///
+/// text(b"hello".to_vec());
+/// ```
+///
+/// This trait is sealed and is not dyn compatible, like [`AsBytes`].
+///
+/// # Guarantees
+///
+/// If [`Deref`](std::ops::Deref) is implemented, its
+/// [`Target`](std::ops::Deref::Target) also implements [`AsStr`].
+/// Calling [`as_str`](Self::as_str) on `self` or its dereference target borrows
+/// the same string slice.
+///
+/// This rule applies only when [`Deref`](std::ops::Deref) is implemented;
+/// it is not required by [`AsStr`].
+pub trait AsStr: AsBytes {
+    /// Returns a string slice borrowing the same bytes as [`AsBytes::as_bytes`].
     ///
-    /// Follows the allocation reuse rules of [`into_bytes`](Self::into_bytes).
-    ///
-    /// # Safety
-    ///
-    /// The bytes returned by [`as_bytes`](Self::as_bytes) must be valid UTF-8.
+    /// This method does not validate UTF-8, allocate, or copy.
     ///
     /// # Examples
     ///
     /// ```
-    /// use stringbytes::StringBytes;
+    /// use std::sync::Arc;
+    /// use stringbytes::AsStr;
     ///
-    /// let bytes = b"hello".to_vec();
-    /// let address = bytes.as_ptr();
-    /// // SAFETY: the bytes come from a UTF-8 string literal.
-    /// let text = unsafe { bytes.into_string_unchecked() };
+    /// fn text<T: AsStr + ?Sized>(value: &T) -> &str {
+    ///     value.as_str()
+    /// }
+    ///
+    /// let value = Arc::new(String::from("hello"));
+    /// assert_eq!(text(&value), "hello");
+    /// assert_eq!(text("hello"), "hello");
+    /// ```
+    fn as_str(&self) -> &str;
+
+    /// Converts `self` into a [`String`] without validating UTF-8.
+    ///
+    /// Preserves the bytes, following the allocation and copying rules of
+    /// [`AsBytes::into_bytes`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::borrow::Cow;
+    /// use stringbytes::AsStr;
+    ///
+    /// let value: Cow<'_, str> = Cow::Owned(String::from("hello"));
+    /// let address = value.as_ptr();
+    /// let text = value.into_string();
     /// assert_eq!(text, "hello");
     /// assert_eq!(text.as_ptr(), address);
     /// ```
     #[inline]
-    unsafe fn into_string_unchecked(self) -> String
+    fn into_string(self) -> String
     where
         Self: Sized,
     {
-        // SAFETY: into_bytes preserves the bytes the caller guarantees are UTF-8.
+        // SAFETY: AsStr guarantees that as_bytes exposes valid UTF-8, and
+        // AsBytes::into_bytes preserves those bytes, including through wrappers.
         unsafe { String::from_utf8_unchecked(self.into_bytes()) }
     }
 }
@@ -554,13 +577,13 @@ mod tests {
     use std::borrow::Cow;
     use std::cell::RefCell;
 
-    use super::StringBytes;
+    use super::{AsBytes, AsStr};
 
     struct ByteView<'a>(&'a [u8]);
 
     impl crate::Sealed for ByteView<'_> {}
 
-    impl StringBytes for ByteView<'_> {
+    impl AsBytes for ByteView<'_> {
         fn as_bytes(&self) -> &[u8] {
             self.0
         }
@@ -570,7 +593,7 @@ mod tests {
 
     impl crate::Sealed for ByteBuffer {}
 
-    impl StringBytes for ByteBuffer {
+    impl AsBytes for ByteBuffer {
         fn as_bytes(&self) -> &[u8] {
             &self.0
         }
@@ -587,7 +610,7 @@ mod tests {
 
     impl crate::Sealed for TrackedConversions<'_> {}
 
-    impl StringBytes for TrackedConversions<'_> {
+    impl AsBytes for TrackedConversions<'_> {
         fn as_bytes(&self) -> &[u8] {
             self.calls.borrow_mut().push("as_bytes");
             self.bytes
@@ -605,40 +628,7 @@ mod tests {
 
         fn try_borrow_str(&self) -> Result<&str, super::Utf8Error> {
             self.calls.borrow_mut().push("try_borrow_str");
-            StringBytes::try_borrow_str(self.bytes)
-        }
-    }
-
-    struct CheckedCalls<'a> {
-        bytes: &'a [u8],
-        calls: &'a RefCell<Vec<&'static str>>,
-    }
-
-    impl crate::Sealed for CheckedCalls<'_> {}
-
-    impl StringBytes for CheckedCalls<'_> {
-        fn as_bytes(&self) -> &[u8] {
-            self.bytes
-        }
-
-        fn try_borrow_str(&self) -> Result<&str, super::Utf8Error> {
-            self.calls.borrow_mut().push("try_borrow_str");
-            std::str::from_utf8(self.bytes).map_err(super::Utf8Error::from)
-        }
-
-        fn try_to_string(&self) -> Result<String, super::Utf8Error> {
-            self.calls.borrow_mut().push("try_to_string");
-            std::str::from_utf8(self.bytes)
-                .map(str::to_owned)
-                .map_err(super::Utf8Error::from)
-        }
-
-        fn try_into_string(self) -> Result<String, super::FromUtf8Error<Self>> {
-            self.calls.borrow_mut().push("try_into_string");
-            match std::str::from_utf8(self.bytes) {
-                Ok(text) => Ok(text.to_owned()),
-                Err(error) => Err(super::FromUtf8Error::from_parts(self, error.into())),
-            }
+            AsBytes::try_borrow_str(self.bytes)
         }
     }
 
@@ -655,13 +645,13 @@ mod tests {
             b"\xed\xa0\x80",
         ] {
             let storage = ByteView(input);
-            let mut bytes = StringBytes::to_bytes(&storage);
+            let mut bytes = AsBytes::to_bytes(&storage);
             assert_eq!(bytes, input);
             if !bytes.is_empty() {
-                assert_ne!(bytes.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(bytes.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
                 bytes[0] ^= 0xff;
             }
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -678,8 +668,8 @@ mod tests {
             b"\xed\xa0\x80",
         ] {
             let storage = ByteView(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let bytes = StringBytes::into_bytes(storage);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let bytes = AsBytes::into_bytes(storage);
             assert_eq!(bytes, input);
             if !input.is_empty() {
                 assert_ne!(bytes.as_ptr(), address);
@@ -692,12 +682,9 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage = ByteView(input);
-            let value = StringBytes::try_borrow_str(&storage).unwrap();
+            let value = AsBytes::try_borrow_str(&storage).unwrap();
             assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
         }
     }
 
@@ -710,10 +697,10 @@ mod tests {
             (b"\xed\xa0\x80", 0, Some(1)),
         ] {
             let storage = ByteView(input);
-            let error = StringBytes::try_borrow_str(&storage).unwrap_err();
+            let error = AsBytes::try_borrow_str(&storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -785,45 +772,17 @@ mod tests {
     }
 
     #[test]
-    fn borrow_str_unchecked_default_borrows_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let storage = ByteView(input);
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::borrow_str_unchecked(&storage) };
-            assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(&storage)
-            ));
-        }
-    }
-
-    #[test]
-    fn borrow_str_unchecked_does_not_call_checked_conversions() {
-        let calls = RefCell::new(Vec::new());
-        let storage = CheckedCalls {
-            bytes: "étext".as_bytes(),
-            calls: &calls,
-        };
-        // SAFETY: the fixture exposes the valid UTF-8 literal above.
-        let value = unsafe { storage.borrow_str_unchecked() };
-        assert!(calls.borrow().is_empty());
-        assert_eq!(value, "étext");
-    }
-
-    #[test]
     fn try_to_string_default_copies_valid_utf8() {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage = ByteView(input);
-            let mut value = StringBytes::try_to_string(&storage).unwrap();
+            let mut value = AsBytes::try_to_string(&storage).unwrap();
             assert_eq!(value, expected);
             if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
+                assert_ne!(value.as_ptr(), AsBytes::as_bytes(&storage).as_ptr());
             }
             value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -836,10 +795,10 @@ mod tests {
             (b"\xed\xa0\x80", 0, Some(1)),
         ] {
             let storage = ByteView(input);
-            let error = StringBytes::try_to_string(&storage).unwrap_err();
+            let error = AsBytes::try_to_string(&storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -878,15 +837,12 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage = ByteView(input);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Borrowed(_)));
             assert_eq!(value, expected);
             // Empty buffers may borrow the standard library's static empty string.
             if !value.is_empty() {
-                assert!(std::ptr::eq(
-                    value.as_bytes(),
-                    StringBytes::as_bytes(&storage)
-                ));
+                assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(&storage)));
             }
         }
     }
@@ -900,10 +856,10 @@ mod tests {
             (b"\xed\xa0\x80", "���"),
         ] {
             let storage = ByteView(input);
-            let value = StringBytes::to_string_lossy(&storage);
+            let value = AsBytes::to_string_lossy(&storage);
             assert!(matches!(value, Cow::Owned(_)));
             assert_eq!(value, expected);
-            assert_eq!(StringBytes::as_bytes(&storage), input);
+            assert_eq!(AsBytes::as_bytes(&storage), input);
         }
     }
 
@@ -960,41 +916,12 @@ mod tests {
     }
 
     #[test]
-    fn to_string_unchecked_default_copies_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let storage = ByteView(input);
-            // SAFETY: these test literals are valid UTF-8.
-            let mut value = unsafe { StringBytes::to_string_unchecked(&storage) };
-            assert_eq!(value, expected);
-            if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(&storage).as_ptr());
-            }
-            value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(&storage), input);
-        }
-    }
-
-    #[test]
-    fn to_string_unchecked_does_not_call_checked_conversions() {
-        let calls = RefCell::new(Vec::new());
-        let storage = CheckedCalls {
-            bytes: "étext".as_bytes(),
-            calls: &calls,
-        };
-        // SAFETY: the fixture exposes the valid UTF-8 literal above.
-        let value = unsafe { storage.to_string_unchecked() };
-        assert!(calls.borrow().is_empty());
-        assert_eq!(value, "étext");
-    }
-
-    #[test]
     fn try_into_string_default_copies_storage() {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage = ByteView(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let value = StringBytes::try_into_string(storage).unwrap();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             if !input.is_empty() {
                 assert_ne!(value.as_ptr(), address);
@@ -1011,14 +938,14 @@ mod tests {
             (b"\xed\xa0\x80", 0, Some(1)),
         ] {
             let storage = ByteView(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let error = StringBytes::try_into_string(storage).unwrap_err();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let error = AsBytes::try_into_string(storage).unwrap_err();
             assert_eq!(error.utf8_error().valid_up_to(), valid_up_to);
             assert_eq!(error.utf8_error().error_len(), error_len);
             let bytes = error.into_inner();
-            assert_eq!(StringBytes::as_bytes(&bytes), input);
+            assert_eq!(AsBytes::as_bytes(&bytes), input);
             if !input.is_empty() {
-                assert_eq!(StringBytes::as_bytes(&bytes).as_ptr(), address);
+                assert_eq!(AsBytes::as_bytes(&bytes).as_ptr(), address);
             }
         }
     }
@@ -1073,14 +1000,14 @@ mod tests {
                 expected.extend_from_slice(suffix);
                 let mut bytes = Vec::with_capacity(expected.len() + 32);
                 bytes.extend_from_slice(&expected);
-                let address = StringBytes::as_bytes(&bytes).as_ptr();
+                let address = AsBytes::as_bytes(&bytes).as_ptr();
                 let capacity = bytes.capacity();
                 let error = ByteBuffer(bytes).try_into_string().unwrap_err();
                 assert_eq!(error.utf8_error().valid_up_to(), prefix_len);
                 assert_eq!(error.utf8_error().error_len(), error_len);
                 let bytes = error.into_inner();
-                assert_eq!(StringBytes::as_bytes(&bytes), &expected[..]);
-                assert_eq!(StringBytes::as_bytes(&bytes).as_ptr(), address);
+                assert_eq!(AsBytes::as_bytes(&bytes), &expected[..]);
+                assert_eq!(AsBytes::as_bytes(&bytes).as_ptr(), address);
                 assert_eq!(bytes.0.capacity(), capacity);
             }
         }
@@ -1091,8 +1018,8 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage = ByteView(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            let value = StringBytes::into_string_lossy(storage);
+            let address = AsBytes::as_bytes(&storage).as_ptr();
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
             if !input.is_empty() {
                 assert_ne!(value.as_ptr(), address);
@@ -1109,7 +1036,7 @@ mod tests {
             (b"\xed\xa0\x80", "���"),
         ] {
             let storage = ByteView(input);
-            let value = StringBytes::into_string_lossy(storage);
+            let value = AsBytes::into_string_lossy(storage);
             assert_eq!(value, expected);
         }
     }
@@ -1133,30 +1060,48 @@ mod tests {
     }
 
     #[test]
-    fn into_string_unchecked_default_copies_storage() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let storage = ByteView(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::into_string_unchecked(storage) };
-            assert_eq!(value, expected);
-            if !input.is_empty() {
-                assert_ne!(value.as_ptr(), address);
+    fn into_string_default_moves_bytes_without_validation_or_copying() {
+        struct TextBuffer<'a> {
+            text: String,
+            calls: &'a RefCell<Vec<&'static str>>,
+        }
+
+        impl crate::Sealed for TextBuffer<'_> {}
+
+        impl AsBytes for TextBuffer<'_> {
+            fn as_bytes(&self) -> &[u8] {
+                self.calls.borrow_mut().push("as_bytes");
+                self.text.as_bytes()
+            }
+
+            fn into_bytes(self) -> Vec<u8> {
+                self.calls.borrow_mut().push("into_bytes");
+                self.text.into_bytes()
             }
         }
-    }
 
-    #[test]
-    fn into_string_unchecked_does_not_call_checked_conversions() {
+        impl AsStr for TextBuffer<'_> {
+            fn as_str(&self) -> &str {
+                self.calls.borrow_mut().push("as_str");
+                &self.text
+            }
+        }
+
         let calls = RefCell::new(Vec::new());
-        let storage = CheckedCalls {
-            bytes: "étext".as_bytes(),
+        let mut text = String::with_capacity(64);
+        text.push_str("étext");
+        let address = text.as_ptr();
+        let capacity = text.capacity();
+        let storage = TextBuffer {
+            text,
             calls: &calls,
         };
-        // SAFETY: the fixture exposes the valid UTF-8 literal above.
-        let value = unsafe { storage.into_string_unchecked() };
-        assert!(calls.borrow().is_empty());
+
+        let value = storage.into_string();
         assert_eq!(value, "étext");
+        assert_eq!(value.as_ptr(), address);
+        assert_eq!(value.capacity(), capacity);
+        // Checked defaults would call as_bytes before converting the value.
+        assert_eq!(*calls.borrow(), ["into_bytes"]);
     }
 }

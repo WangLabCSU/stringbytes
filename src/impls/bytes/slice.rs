@@ -1,10 +1,10 @@
-use crate::impls::impl_string_bytes;
+use crate::impls::impl_as_bytes;
 use crate::{Sealed, Token};
 
-impl_string_bytes!(
+impl_as_bytes!(
     /// Borrows the bytes of a slice.
     ///
-    /// [`into_bytes`](crate::StringBytes::into_bytes) reuses the allocation of a
+    /// [`into_bytes`](crate::AsBytes::into_bytes) reuses the allocation of a
     /// [`Box<[u8]>`](Box). References, [`Rc<[u8]>`](std::rc::Rc), and
     /// [`Arc<[u8]>`](std::sync::Arc) copy the bytes when consumed.
     ///
@@ -31,7 +31,7 @@ impl Sealed for [u8] {
 mod tests {
     use std::borrow::Cow;
 
-    use crate::{Sealed, StringBytes, Token};
+    use crate::{AsBytes, Sealed, Token};
 
     #[test]
     fn as_bytes_slice_exposes_stable_contents() {
@@ -46,10 +46,10 @@ mod tests {
             b"\xed\xa0\x80",
         ] {
             let storage: &[u8] = input;
-            assert_eq!(StringBytes::as_bytes(storage), input);
-            let address = StringBytes::as_bytes(storage).as_ptr();
-            assert_eq!(StringBytes::as_bytes(storage), input);
-            assert_eq!(StringBytes::as_bytes(storage).as_ptr(), address);
+            assert_eq!(AsBytes::as_bytes(storage), input);
+            let address = AsBytes::as_bytes(storage).as_ptr();
+            assert_eq!(AsBytes::as_bytes(storage), input);
+            assert_eq!(AsBytes::as_bytes(storage).as_ptr(), address);
         }
     }
 
@@ -66,7 +66,7 @@ mod tests {
             b"\xed\xa0\x80",
         ] {
             let storage: &[u8] = input;
-            let bytes = StringBytes::as_bytes(storage);
+            let bytes = AsBytes::as_bytes(storage);
             let other = AsRef::<[u8]>::as_ref(storage);
             assert_eq!(bytes, input);
             assert_eq!(other, input);
@@ -85,8 +85,8 @@ mod tests {
             assert_eq!(bytes.as_ptr(), address);
             bytes[0] = b'n';
         }
-        assert_eq!(StringBytes::as_bytes(storage), b"next");
-        assert_eq!(StringBytes::as_bytes(storage).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(storage), b"next");
+        assert_eq!(AsBytes::as_bytes(storage).as_ptr(), address);
     }
 
     #[test]
@@ -102,13 +102,13 @@ mod tests {
             b"\xed\xa0\x80",
         ] {
             let storage: &[u8] = input;
-            let mut bytes = StringBytes::to_bytes(storage);
+            let mut bytes = AsBytes::to_bytes(storage);
             assert_eq!(bytes, input);
             if !bytes.is_empty() {
-                assert_ne!(bytes.as_ptr(), StringBytes::as_bytes(storage).as_ptr());
+                assert_ne!(bytes.as_ptr(), AsBytes::as_bytes(storage).as_ptr());
                 bytes[0] ^= 0xff;
             }
-            assert_eq!(StringBytes::as_bytes(storage), input);
+            assert_eq!(AsBytes::as_bytes(storage), input);
         }
     }
 
@@ -117,12 +117,9 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage: &[u8] = input;
-            let value = StringBytes::try_borrow_str(storage).unwrap();
+            let value = AsBytes::try_borrow_str(storage).unwrap();
             assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(storage)
-            ));
+            assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(storage)));
         }
     }
 
@@ -135,25 +132,10 @@ mod tests {
             (b"\xed\xa0\x80", 0, Some(1)),
         ] {
             let storage: &[u8] = input;
-            let error = StringBytes::try_borrow_str(storage).unwrap_err();
+            let error = AsBytes::try_borrow_str(storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(storage), input);
-        }
-    }
-
-    #[test]
-    fn borrow_str_unchecked_slice_borrows_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let storage: &[u8] = input;
-            // SAFETY: these test literals are valid UTF-8.
-            let value = unsafe { StringBytes::borrow_str_unchecked(storage) };
-            assert_eq!(value, expected);
-            assert!(std::ptr::eq(
-                value.as_bytes(),
-                StringBytes::as_bytes(storage)
-            ));
+            assert_eq!(AsBytes::as_bytes(storage), input);
         }
     }
 
@@ -162,13 +144,13 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage: &[u8] = input;
-            let mut value = StringBytes::try_to_string(storage).unwrap();
+            let mut value = AsBytes::try_to_string(storage).unwrap();
             assert_eq!(value, expected);
             if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(storage).as_ptr());
+                assert_ne!(value.as_ptr(), AsBytes::as_bytes(storage).as_ptr());
             }
             value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(storage), input);
+            assert_eq!(AsBytes::as_bytes(storage), input);
         }
     }
 
@@ -181,10 +163,10 @@ mod tests {
             (b"\xed\xa0\x80", 0, Some(1)),
         ] {
             let storage: &[u8] = input;
-            let error = StringBytes::try_to_string(storage).unwrap_err();
+            let error = AsBytes::try_to_string(storage).unwrap_err();
             assert_eq!(error.valid_up_to(), valid_up_to);
             assert_eq!(error.error_len(), error_len);
-            assert_eq!(StringBytes::as_bytes(storage), input);
+            assert_eq!(AsBytes::as_bytes(storage), input);
         }
     }
 
@@ -193,15 +175,12 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage: &[u8] = input;
-            let value = StringBytes::to_string_lossy(storage);
+            let value = AsBytes::to_string_lossy(storage);
             assert!(matches!(value, Cow::Borrowed(_)));
             assert_eq!(value, expected);
             // Empty buffers may borrow the standard library's static empty string.
             if !value.is_empty() {
-                assert!(std::ptr::eq(
-                    value.as_bytes(),
-                    StringBytes::as_bytes(storage)
-                ));
+                assert!(std::ptr::eq(value.as_bytes(), AsBytes::as_bytes(storage)));
             }
         }
     }
@@ -215,26 +194,10 @@ mod tests {
             (b"\xed\xa0\x80", "���"),
         ] {
             let storage: &[u8] = input;
-            let value = StringBytes::to_string_lossy(storage);
+            let value = AsBytes::to_string_lossy(storage);
             assert!(matches!(value, Cow::Owned(_)));
             assert_eq!(value, expected);
-            assert_eq!(StringBytes::as_bytes(storage), input);
-        }
-    }
-
-    #[test]
-    fn to_string_unchecked_slice_copies_valid_utf8() {
-        for expected in ["", "text", "é说明", "\0e\u{301}"] {
-            let input = expected.as_bytes();
-            let storage: &[u8] = input;
-            // SAFETY: these test literals are valid UTF-8.
-            let mut value = unsafe { StringBytes::to_string_unchecked(storage) };
-            assert_eq!(value, expected);
-            if !value.is_empty() {
-                assert_ne!(value.as_ptr(), StringBytes::as_bytes(storage).as_ptr());
-            }
-            value.make_ascii_uppercase();
-            assert_eq!(StringBytes::as_bytes(storage), input);
+            assert_eq!(AsBytes::as_bytes(storage), input);
         }
     }
 
@@ -243,7 +206,7 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage: Box<[u8]> = Box::<[u8]>::from(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
             let value = <[u8] as Sealed>::box_into_bytes(storage, Token);
             assert_eq!(value, expected.as_bytes());
@@ -259,7 +222,7 @@ mod tests {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let input = expected.as_bytes();
             let storage: Box<[u8]> = Box::<[u8]>::from(input);
-            let address = StringBytes::as_bytes(&storage).as_ptr();
+            let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
             let value = <[u8] as Sealed>::box_into_string(storage, Token).unwrap();
             assert_eq!(value, expected);
@@ -273,13 +236,13 @@ mod tests {
     #[test]
     fn box_into_string_slice_error_keeps_allocation() {
         let storage = Box::<[u8]>::from(b"ok\xff".as_slice());
-        let address = StringBytes::as_bytes(&storage).as_ptr();
+        let address = AsBytes::as_bytes(&storage).as_ptr();
 
         let error = Sealed::box_into_string(storage, Token).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
-        assert_eq!(StringBytes::as_bytes(&value), b"ok\xff");
-        assert_eq!(StringBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
     }
 }

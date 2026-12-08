@@ -1,8 +1,10 @@
-// These storage types guarantee UTF-8 and override string conversions to
-// skip validation. Pointer conversions use the borrowed string override before
-// taking ownership, so they skip validation too.
-// into_string_lossy uses to_string_lossy's fast path; the unchecked defaults
-// go through byte conversions and never validate UTF-8.
+// These types implement AsStr because they guarantee UTF-8. Checked AsBytes
+// conversions reuse their AsStr methods instead of validating the bytes again.
+// Pointer conversions use the borrowed string override before taking ownership,
+// so they skip validation too while retaining the original pointer on errors
+// for byte types.
+// into_string_lossy uses to_string_lossy's fast path; AsStr::into_string's
+// default follows the byte conversion rules without validating UTF-8.
 
 mod slice;
 mod string;

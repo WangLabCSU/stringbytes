@@ -9,20 +9,52 @@
 
 <!-- cargo-rdme start -->
 
-`stringbytes` provides a common interface for string and byte-buffer storage.
+`stringbytes` provides traits for string and byte storage.
 
-The [`StringBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.StringBytes.html) trait can be used as a bound on the storage parameter of
-generic string and byte-buffer types.
+[`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html) provides byte access and conversions for both byte buffers and
+strings. [`AsStr`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsStr.html) provides direct string access and conversions for string
+types. Both support borrowed, owned, and shared storage.
 
-Both borrowed and owned storage are supported, including shared buffers.
-See the [supported types](https://docs.rs/stringbytes/latest/stringbytes/trait.StringBytes.html#foreign-impls) for the full list.
+## Choosing a bound
+
+Use [`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html) for byte buffers and strings:
+
+```rust
+use stringbytes::{AsBytes, Utf8Error};
+
+fn print_text<T: AsBytes>(value: T) -> Result<(), Utf8Error> {
+    println!("{}", value.try_borrow_str()?);
+    Ok(())
+}
+
+print_text(b"hello".to_vec())?;
+print_text(String::from("hello"))?;
+```
+
+Use [`AsStr`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsStr.html) for string types:
+
+```rust
+use std::sync::Arc;
+use stringbytes::AsStr;
+
+fn print_text<T: AsStr>(value: T) {
+    println!("{}", value.as_str());
+}
+
+print_text("hello");
+print_text(Arc::new(String::from("hello")));
+```
+
+See the supported types for [`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html#foreign-impls) and
+[`AsStr`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsStr.html#foreign-impls).
 
 Implementations expose a consistent byte sequence. Byte conversions and
 successful checked string conversions preserve that sequence.
-The bytes need not be valid UTF-8; validation is performed when needed to
-borrow them as [`&str`](https://doc.rust-lang.org/stable/std/primitive.str.html) or convert them into a [`String`](https://doc.rust-lang.org/stable/alloc/string/struct.String.html).
-Unchecked conversions let callers uphold UTF-8 validity themselves.
-Lossy conversions follow the same behavior as [`String::from_utf8_lossy`](https://doc.rust-lang.org/stable/alloc/string/struct.String.html#method.from_utf8_lossy).
+Consuming conversions reuse allocations where possible.
+
+String types skip UTF-8 validation even through an [`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html) bound.
+Lossy conversions follow the same behavior as [`String::from_utf8_lossy`](https://doc.rust-lang.org/stable/alloc/string/struct.String.html#method.from_utf8_lossy)
+and may change the bytes.
 
 ## Features
 
@@ -36,7 +68,7 @@ This feature is disabled by default. Both configurations return the same
 
 ```rust
 use std::borrow::Cow;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 let bytes: &[u8] = b"hello";
 assert_eq!(bytes.as_bytes(), b"hello");
@@ -44,24 +76,17 @@ assert_eq!(bytes.as_bytes(), b"hello");
 // Validate UTF-8 and borrow a string slice without copying.
 assert_eq!(bytes.try_borrow_str()?, "hello");
 
-// SAFETY: the bytes come from a UTF-8 string literal.
-let text = unsafe { bytes.borrow_str_unchecked() };
-assert_eq!(text, "hello");
-
 // Lossy conversion borrows valid UTF-8 and replaces invalid UTF-8 as needed.
 assert!(matches!(bytes.to_string_lossy(), Cow::Borrowed("hello")));
 let invalid: &[u8] = b"he\xfflo";
 assert_eq!(invalid.to_string_lossy(), "he�lo");
 
-// SAFETY: bytes still contains the UTF-8 literal above; copy without validation.
-let string = unsafe { bytes.to_string_unchecked() };
-assert_eq!(string, "hello");
 ```
 
 ### `Vec<u8>`
 
 ```rust
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 let bytes = b"hello".to_vec();
 let address = bytes.as_ptr();
@@ -72,20 +97,16 @@ assert_eq!(string, "hello");
 assert_eq!(string.as_ptr(), address);
 
 // Convert back to bytes, keeping the same allocation.
-let bytes = StringBytes::into_bytes(string);
+let bytes = AsBytes::into_bytes(string);
 assert_eq!(bytes, b"hello");
 assert_eq!(bytes.as_ptr(), address);
 
-// SAFETY: these bytes came from a String and have not been modified.
-let string = unsafe { bytes.into_string_unchecked() };
-assert_eq!(string, "hello");
-assert_eq!(string.as_ptr(), address);
 ```
 
 ### `Box<[u8]>`
 
 ```rust
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 let bytes = Box::<[u8]>::from("hello".as_bytes());
 
@@ -102,19 +123,19 @@ assert_eq!(bytes.try_into_string()?, "hello");
 ### `&str`
 
 ```rust
-use stringbytes::StringBytes;
+use stringbytes::AsStr;
 
 let text: &str = "hello";
 
 // Copy the borrowed string without checking UTF-8 again.
-let string = text.try_to_string()?;
+let string = text.into_string();
 assert_eq!(string, text);
 ```
 
 ### `String`
 
 ```rust
-use stringbytes::StringBytes;
+use stringbytes::{AsBytes, AsStr};
 
 let string = String::from("hello");
 let address = string.as_ptr();
@@ -125,7 +146,7 @@ let bytes = string.to_bytes();
 assert_eq!(bytes, b"hello");
 
 // Consume the string, keeping its allocation and capacity.
-let string = string.try_into_string()?;
+let string = string.into_string();
 assert_eq!(string, "hello");
 assert_eq!(string.as_ptr(), address);
 assert_eq!(string.capacity(), capacity);
@@ -134,7 +155,7 @@ assert_eq!(string.capacity(), capacity);
 ### `&CStr`
 
 ```rust
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 let text = c"hello";
 
@@ -142,7 +163,7 @@ let text = c"hello";
 assert_eq!(text.try_borrow_str()?, "hello");
 
 // CStr::to_bytes borrows a slice; the trait method copies into a vector.
-let bytes: Vec<u8> = StringBytes::to_bytes(text);
+let bytes: Vec<u8> = AsBytes::to_bytes(text);
 assert_eq!(bytes, b"hello");
 ```
 
@@ -150,7 +171,7 @@ assert_eq!(bytes, b"hello");
 
 ```rust
 use std::ffi::CString;
-use stringbytes::StringBytes;
+use stringbytes::AsBytes;
 
 let text = CString::from(c"hello");
 let address = text.as_bytes().as_ptr();
