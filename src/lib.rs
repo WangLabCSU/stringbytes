@@ -54,6 +54,21 @@
 //!
 //! # Examples
 //!
+//! ## `[u8; N]`
+//!
+//! ```rust
+//! use stringbytes::AsBytes;
+//!
+//! let bytes = *b"hi\xff";
+//! assert_eq!(bytes.as_bytes(), b"hi\xff");
+//!
+//! // Failed UTF-8 conversion returns the original array.
+//! let error = bytes.try_into_string().unwrap_err();
+//! assert_eq!(error.utf8_error().valid_up_to(), 2);
+//! let original: [u8; 3] = error.into_inner();
+//! assert_eq!(original, *b"hi\xff");
+//! ```
+//!
 //! ## `&[u8]`
 //!
 //! ```rust
@@ -95,6 +110,25 @@
 //! # Ok::<(), stringbytes::FromUtf8Error<Vec<u8>>>(())
 //! ```
 //!
+//! ## `Cow<'_, [u8]>`
+//!
+//! ```rust
+//! use std::borrow::Cow;
+//! use stringbytes::AsBytes;
+//!
+//! let source: &[u8] = b"hello";
+//! let borrowed: Cow<'_, [u8]> = source.into();
+//! assert!(std::ptr::eq(borrowed.as_bytes(), source));
+//!
+//! // An owned Cow transfers its vector's allocation when consumed.
+//! let buffer = source.to_vec();
+//! let address = buffer.as_ptr();
+//! let owned: Cow<'_, [u8]> = buffer.into();
+//! let bytes = owned.into_bytes();
+//! assert_eq!(bytes, b"hello");
+//! assert_eq!(bytes.as_ptr(), address);
+//! ```
+//!
 //! ## `Box<[u8]>`
 //!
 //! ```rust
@@ -111,6 +145,59 @@
 //! // Consume the box and reuse its allocation.
 //! assert_eq!(bytes.try_into_string()?, "hello");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! ## `Rc<Vec<u8>>`
+//!
+//! ```rust
+//! use std::rc::Rc;
+//! use stringbytes::AsBytes;
+//!
+//! let storage = Rc::new(b"hello".to_vec());
+//! let address = storage.as_ptr();
+//!
+//! // Another owner keeps the buffer in use, so conversion copies the bytes.
+//! let shared = Rc::clone(&storage);
+//! let copied = shared.into_bytes();
+//! assert_eq!(copied, b"hello");
+//! assert_ne!(copied.as_ptr(), address);
+//!
+//! // The last strong owner can transfer the vector's allocation.
+//! let bytes = storage.into_bytes();
+//! assert_eq!(bytes, b"hello");
+//! assert_eq!(bytes.as_ptr(), address);
+//! ```
+//!
+//! ## `IoSlice<'_>`
+//!
+//! ```rust
+//! use std::io::IoSlice;
+//! use stringbytes::AsBytes;
+//!
+//! let mut view = IoSlice::new(b"prefix:hello");
+//! view.advance(7);
+//!
+//! // Access and conversions use the remaining portion of the view.
+//! assert_eq!(view.as_bytes(), b"hello");
+//! assert_eq!(view.try_borrow_str()?, "hello");
+//! # Ok::<(), stringbytes::Utf8Error>(())
+//! ```
+//!
+//! ## `IoSliceMut<'_>`
+//!
+//! ```rust
+//! use std::io::IoSliceMut;
+//! use stringbytes::AsBytes;
+//!
+//! let mut buffer = *b"hello";
+//! let mut view = IoSliceMut::new(&mut buffer);
+//! view[0] = b'H';
+//! assert_eq!(view.as_bytes(), b"Hello");
+//!
+//! // Consuming the view copies its bytes; the original buffer remains available.
+//! let bytes = view.into_bytes();
+//! assert_eq!(bytes, b"Hello");
+//! assert_eq!(buffer, *b"Hello");
 //! ```
 //!
 //! ## `&str`
@@ -143,6 +230,41 @@
 //! assert_eq!(string, "hello");
 //! assert_eq!(string.as_ptr(), address);
 //! assert_eq!(string.capacity(), capacity);
+//! ```
+//!
+//! ## `Cow<'_, str>`
+//!
+//! ```rust
+//! use std::borrow::Cow;
+//! use stringbytes::AsStr;
+//!
+//! let borrowed: Cow<'_, str> = Cow::Borrowed("hello");
+//! assert_eq!(borrowed.as_str(), "hello");
+//! assert_eq!(borrowed.into_string(), "hello");
+//!
+//! // An owned Cow keeps its string's buffer without checking UTF-8 again.
+//! let buffer = String::from("hello");
+//! let address = buffer.as_ptr();
+//! let owned: Cow<'_, str> = buffer.into();
+//! let string = owned.into_string();
+//! assert_eq!(string, "hello");
+//! assert_eq!(string.as_ptr(), address);
+//! ```
+//!
+//! ## `Arc<String>`
+//!
+//! ```rust
+//! use std::sync::Arc;
+//! use stringbytes::AsStr;
+//!
+//! let storage = Arc::new(String::from("hello"));
+//! let address = storage.as_ptr();
+//! assert_eq!(AsStr::as_str(&storage), "hello");
+//!
+//! // A single strong owner can transfer the inner string's buffer.
+//! let string = storage.into_string();
+//! assert_eq!(string, "hello");
+//! assert_eq!(string.as_ptr(), address);
 //! ```
 //!
 //! ## `&CStr`
@@ -179,6 +301,23 @@
 //! let text = CString::from(c"he\xfflo");
 //! assert_eq!(text.into_string_lossy(), "he�lo");
 //! # Ok::<(), stringbytes::FromUtf8Error<CString>>(())
+//! ```
+//!
+//! ## `Cow<'_, CStr>`
+//!
+//! ```rust
+//! use std::borrow::Cow;
+//! use std::ffi::CStr;
+//! use stringbytes::AsBytes;
+//!
+//! let text: Cow<'_, CStr> = c"he\xfflo".into();
+//! assert_eq!(text.as_bytes(), b"he\xfflo");
+//!
+//! // A failed conversion keeps the borrowed C string, including its terminator.
+//! let error = text.try_into_string().unwrap_err();
+//! let original = error.into_inner();
+//! assert!(matches!(original, Cow::Borrowed(_)));
+//! assert_eq!(original.to_bytes_with_nul(), b"he\xfflo\0");
 //! ```
 
 use std::borrow::Cow;
