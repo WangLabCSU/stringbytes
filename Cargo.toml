@@ -1,6 +1,6 @@
 [package]
 name = "stringbytes"
-version = "0.0.7"
+version = "0.0.8"
 description = "Traits for generic string and byte storage"
 authors = ["Yun Peng <pengyun.me@outlook.com>"]
 edition = "2021"
