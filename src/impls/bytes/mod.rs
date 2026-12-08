@@ -9,6 +9,7 @@ mod cow_vec;
 
 mod c_str;
 mod c_string;
+mod cow_c_str;
 
 mod io_slice;
 mod io_slice_mut;
