@@ -12,7 +12,7 @@ impl_as_bytes!(
     /// Checked string conversions always succeed, and
     /// [`to_string_lossy`](crate::AsBytes::to_string_lossy) returns a borrowed string.
     /// Owned results copy the text when using a reference,
-    /// [`Rc<str>`](Rc), or [`Arc<str>`](Arc).
+    /// [`Rc<str>`](std::rc::Rc), or [`Arc<str>`](std::sync::Arc).
     /// [`Box<str>`] transfers its allocation when consumed into bytes or a string.
     str {
         /// Borrows the UTF-8 bytes of this string slice.
@@ -84,13 +84,39 @@ impl AsStr for str {
     }
 }
 
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &str {
+    type Borrowed = str;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut str {
+    type Borrowed = str;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::{AsBytes, AsStr, Sealed, Token};
+    use crate::{AsBytes, AsStr, IntoCow};
 
     #[test]
     fn as_str_slice_borrows_the_same_bytes() {
@@ -143,6 +169,26 @@ mod tests {
     }
 
     #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source = String::from("étext");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, str> = IntoCow::into_cow(source.as_str());
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source = String::from("étext");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, str> = IntoCow::into_cow(source.as_mut_str());
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
     fn try_borrow_str_str_borrows_valid_utf8() {
         for expected in ["", "text", "é说明", "\0e\u{301}"] {
             let storage = expected;
@@ -187,7 +233,7 @@ mod tests {
             let storage: Box<str> = Box::<str>::from(expected);
             let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = expected.len();
-            let value = <str as Sealed>::box_into_bytes(storage, Token);
+            let value = AsBytes::into_bytes(storage);
             assert_eq!(value, expected.as_bytes());
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -202,7 +248,7 @@ mod tests {
             let storage: Box<str> = Box::<str>::from(expected);
             let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = expected.len();
-            let value = <str as Sealed>::box_into_string(storage, Token).unwrap();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -215,7 +261,7 @@ mod tests {
     fn rc_into_string_unique_str_copies() {
         let storage = Rc::<str>::from("étext");
         let address = AsBytes::as_bytes(&storage).as_ptr();
-        let value = Sealed::rc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
     }
@@ -225,7 +271,7 @@ mod tests {
         let storage = Rc::<str>::from("étext");
         let other = Rc::clone(&storage);
         let address = AsBytes::as_bytes(&storage).as_ptr();
-        let value = Sealed::rc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
         assert_eq!(&*other, "étext");
@@ -235,7 +281,7 @@ mod tests {
     fn arc_into_string_unique_str_copies() {
         let storage = Arc::<str>::from("étext");
         let address = AsBytes::as_bytes(&storage).as_ptr();
-        let value = Sealed::arc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
     }
@@ -245,7 +291,7 @@ mod tests {
         let storage = Arc::<str>::from("étext");
         let other = Arc::clone(&storage);
         let address = AsBytes::as_bytes(&storage).as_ptr();
-        let value = Sealed::arc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "étext");
         assert_ne!(value.as_ptr(), address);
         assert_eq!(&*other, "étext");
@@ -293,7 +339,7 @@ mod tests {
         let bytes = AsBytes::as_bytes(&source);
         assert_eq!(bytes, "étext".as_bytes());
         let value: std::borrow::Cow<'_, str> = source.into();
-        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(value, Cow::Borrowed(_)));
         assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
         assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
         assert_eq!(crate::AsStr::as_str(&value), "étext");

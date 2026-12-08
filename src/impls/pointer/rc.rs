@@ -1,3 +1,13 @@
+//! `Rc<T>` does not implement `IntoCow`; borrow its contents for that conversion.
+//!
+//! ```compile_fail,E0277
+//! use stringbytes::IntoCow;
+//! use std::rc::Rc;
+//!
+//! fn convert<T: IntoCow>(_: T) {}
+//! convert(Rc::new(String::from("text")));
+//! ```
+
 use std::borrow::Cow;
 use std::rc::Rc;
 

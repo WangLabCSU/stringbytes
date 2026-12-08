@@ -28,13 +28,52 @@ impl_as_bytes!(
 
 impl_sealed_for_sized!(Cow<'_, [u8]>);
 
+/// Returns this [`Cow`](std::borrow::Cow) unchanged, preserving its variant and allocation.
+impl crate::IntoCow for Cow<'_, [u8]> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, [u8]>
+    where
+        Self: 'a,
+    {
+        self
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &Cow<'_, [u8]> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(Cow::as_ref(self))
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut Cow<'_, [u8]> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(Cow::as_ref(self))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::{AsBytes, Sealed, Token};
+    use crate::{AsBytes, IntoCow};
 
     #[test]
     fn as_bytes_cow_slice_borrowed_exposes_stable_contents() {
@@ -266,6 +305,54 @@ mod tests {
                 assert_eq!(bytes.as_ptr(), address);
             }
         }
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source: Cow<'_, [u8]> = Cow::Owned(b"a\xff".to_vec());
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source: Cow<'_, [u8]> = Cow::Owned(b"a\xff".to_vec());
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_borrowed_keeps_original_slice() {
+        let mut source = Vec::with_capacity(32);
+        source.extend_from_slice(b"a\xff");
+        let address = source.as_ptr();
+        let storage: Cow<'_, [u8]> = Cow::Borrowed(source.as_slice());
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(storage);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(value.as_ref(), b"a\xff");
+        assert_eq!(value.as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_owned_transfers_buffer_and_capacity() {
+        let mut source = Vec::with_capacity(32);
+        source.extend_from_slice(b"a\xff");
+        let address = source.as_ptr();
+        let capacity = source.capacity();
+        let storage: Cow<'_, [u8]> = Cow::Owned(source);
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(storage);
+        let Cow::Owned(owned) = value else {
+            panic!("expected owned storage")
+        };
+        assert_eq!(owned, b"a\xff");
+        assert_eq!(owned.as_ptr(), address);
+        assert_eq!(owned.capacity(), capacity);
     }
 
     #[test]
@@ -621,7 +708,7 @@ mod tests {
         let storage: Box<Cow<'static, [u8]>> = Box::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::box_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -634,7 +721,7 @@ mod tests {
         let storage: Rc<Cow<'static, [u8]>> = Rc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::rc_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -647,7 +734,7 @@ mod tests {
         let storage: Arc<Cow<'static, [u8]>> = Arc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::arc_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -660,7 +747,7 @@ mod tests {
         let storage: Box<Cow<'static, [u8]>> = Box::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::box_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -673,7 +760,7 @@ mod tests {
         let storage: Rc<Cow<'static, [u8]>> = Rc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::rc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -686,7 +773,7 @@ mod tests {
         let storage: Arc<Cow<'static, [u8]>> = Arc::new(Cow::Owned(Vec::from(b"text".as_slice())));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::arc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);

@@ -4,7 +4,7 @@ use std::ffi::CStr;
 use crate::impls::{impl_as_bytes, impl_sealed_for_sized};
 
 // CStr and CString convert into Cow<CStr> through std's Into implementations.
-// Supporting that Cow keeps the byte-access guarantees valid after conversion.
+// Give both variants the same byte access as the underlying C string.
 impl_as_bytes!(
     /// Exposes either variant's bytes without the trailing NUL.
     ///
@@ -33,12 +33,51 @@ impl_as_bytes!(
 
 impl_sealed_for_sized!(Cow<'_, CStr>);
 
+/// Returns this [`Cow`](std::borrow::Cow) unchanged, including its trailing NUL.
+impl crate::IntoCow for Cow<'_, CStr> {
+    type Borrowed = CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, CStr>
+    where
+        Self: 'a,
+    {
+        self
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &Cow<'_, CStr> {
+    type Borrowed = CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(Cow::as_ref(self))
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut Cow<'_, CStr> {
+    type Borrowed = CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(Cow::as_ref(self))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::{Borrow, Cow};
     use std::ffi::{CStr, CString};
 
-    use crate::AsBytes;
+    use crate::{AsBytes, IntoCow};
 
     #[test]
     fn as_bytes_borrowed_excludes_nul() {
@@ -108,6 +147,47 @@ mod tests {
         let bytes = AsBytes::into_bytes(value);
         assert_eq!(bytes, b"a\xff");
         assert_eq!(bytes.as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source: Cow<'_, CStr> = Cow::Owned(CString::from(c"a\xff"));
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, CStr> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source: Cow<'_, CStr> = Cow::Owned(CString::from(c"a\xff"));
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, CStr> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_borrowed_preserves_slice_and_nul() {
+        let source = CString::from(c"a\xff");
+        let storage: Cow<'_, CStr> = Cow::Borrowed(&source);
+        let value: Cow<'_, CStr> = IntoCow::into_cow(storage);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert!(std::ptr::eq(value.as_ref(), source.as_c_str()));
+        assert_eq!(value.to_bytes_with_nul(), b"a\xff\0");
+    }
+
+    #[test]
+    fn into_cow_owned_preserves_allocation_and_nul() {
+        let source = CString::from(c"a\xff");
+        let address = source.as_ptr();
+        let storage: Cow<'_, CStr> = Cow::Owned(source);
+        let value: Cow<'_, CStr> = IntoCow::into_cow(storage);
+        assert!(matches!(value, Cow::Owned(_)));
+        assert_eq!(value.as_ptr(), address);
+        assert_eq!(value.to_bytes_with_nul(), b"a\xff\0");
     }
 
     #[test]

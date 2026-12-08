@@ -3,6 +3,7 @@
 //! [`AsBytes`] provides byte access and conversions for both byte buffers and
 //! strings. [`AsStr`] provides direct string access and conversions for string
 //! types. Both support borrowed, owned, and shared storage.
+//! [`IntoCow`] converts storage into a borrowed or owned [`Cow`].
 //!
 //! # Choosing a bound
 //!
@@ -35,8 +36,22 @@
 //! print_text(Arc::new(String::from("hello")));
 //! ```
 //!
-//! See the supported types for [`AsBytes`](AsBytes#foreign-impls) and
-//! [`AsStr`](AsStr#foreign-impls).
+//! Use [`IntoCow`] to preserve borrowed storage when converting:
+//!
+//! ```
+//! use std::borrow::Cow;
+//! use stringbytes::IntoCow;
+//!
+//! fn into_storage<'a, T: IntoCow + 'a>(value: T) -> Cow<'a, T::Borrowed> {
+//!     value.into_cow()
+//! }
+//!
+//! assert!(matches!(into_storage("hello"), Cow::Borrowed("hello")));
+//! assert!(matches!(into_storage(String::from("hello")), Cow::Owned(_)));
+//! ```
+//!
+//! See the supported types for [`AsBytes`](AsBytes#foreign-impls),
+//! [`AsStr`](AsStr#foreign-impls), and [`IntoCow`](IntoCow#foreign-impls).
 //!
 //! Implementations expose a consistent byte sequence. Byte conversions and
 //! successful checked string conversions preserve that sequence.
@@ -73,7 +88,7 @@
 //!
 //! ```rust
 //! use std::borrow::Cow;
-//! use stringbytes::AsBytes;
+//! use stringbytes::{AsBytes, IntoCow};
 //!
 //! let bytes: &[u8] = b"hello";
 //! assert_eq!(bytes.as_bytes(), b"hello");
@@ -85,6 +100,11 @@
 //! assert!(matches!(bytes.to_string_lossy(), Cow::Borrowed("hello")));
 //! let invalid: &[u8] = b"he\xfflo";
 //! assert_eq!(invalid.to_string_lossy(), "he�lo");
+//!
+//! // Keep the byte slice borrowed, including when it contains invalid UTF-8.
+//! let borrowed: Cow<'_, [u8]> = invalid.into_cow();
+//! assert!(matches!(borrowed, Cow::Borrowed(_)));
+//! assert!(std::ptr::eq(borrowed.as_ref(), invalid));
 //!
 //! # Ok::<(), stringbytes::Utf8Error>(())
 //! ```
@@ -325,10 +345,13 @@ use std::str;
 
 mod error;
 mod impls;
+mod into_cow;
 mod sealed;
 
 #[doc(inline)]
 pub use error::{FromUtf8Error, Utf8Error};
+#[doc(inline)]
+pub use into_cow::IntoCow;
 
 use sealed::{Sealed, Token};
 
@@ -384,14 +407,10 @@ use sealed::{Sealed, Token};
 ///   implements [`AsBytes`]. [`to_owned`](ToOwned::to_owned) and
 ///   [`clone_into`](ToOwned::clone_into) preserve the bytes returned by
 ///   [`as_bytes`](Self::as_bytes).
-/// - If [`Into<Cow<'a, B>>`](Into) is implemented, the resulting [`Cow`], its
-///   borrowed type `B`, and its owned type [`B::Owned`](ToOwned::Owned) all
-///   implement [`AsBytes`]. The conversion preserves the bytes returned by
-///   [`as_bytes`](Self::as_bytes).
 ///
 /// The rules for [`AsRef`], [`AsMut`], [`Deref`](std::ops::Deref),
-/// [`Borrow`](std::borrow::Borrow), [`ToOwned`], and [`Into<Cow<'a, B>>`](Into)
-/// apply only when those traits are implemented; they are not required by [`AsBytes`].
+/// [`Borrow`](std::borrow::Borrow), and [`ToOwned`] apply only when those traits
+/// are implemented; they are not required by [`AsBytes`].
 ///
 /// # Dyn compatibility
 ///
@@ -678,10 +697,6 @@ pub trait AsBytes: Sealed {
 ///   implements [`AsStr`]. [`to_owned`](ToOwned::to_owned) and
 ///   [`clone_into`](ToOwned::clone_into) preserve the string contents exposed by
 ///   [`as_str`](Self::as_str).
-/// - If [`Into<Cow<'a, B>>`](Into) is implemented, the resulting [`Cow`], its
-///   borrowed type `B`, and its owned type [`B::Owned`](ToOwned::Owned) all
-///   implement [`AsStr`]. The conversion preserves the string contents exposed
-///   by [`as_str`](Self::as_str).
 ///
 /// These rules apply only when the corresponding traits are implemented;
 /// they are not required by [`AsStr`].

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::IoSliceMut;
 
 use crate::impls::impl_as_bytes;
@@ -23,12 +24,83 @@ impl_as_bytes!(
 
 impl Sealed for IoSliceMut<'_> {}
 
+/// Consumes the mutable I/O view and retains a shared borrow of its remaining bytes.
+impl crate::IntoCow for IoSliceMut<'_> {
+    type Borrowed = [u8];
+
+    /// Consumes the exclusive I/O view and retains a shared borrow of its bytes.
+    ///
+    /// The result cannot outlive the underlying buffer:
+    ///
+    /// ```compile_fail,E0597
+    /// use std::io::IoSliceMut;
+    /// use stringbytes::IntoCow;
+    ///
+    /// let cow;
+    /// {
+    ///     let mut buffer = [b'a', 0xff];
+    ///     cow = IoSliceMut::new(&mut buffer).into_cow();
+    /// }
+    /// assert_eq!(cow.as_ref(), b"a\xff");
+    /// ```
+    ///
+    /// The buffer remains borrowed while the result is in use:
+    ///
+    /// ```compile_fail,E0506
+    /// use std::io::IoSliceMut;
+    /// use stringbytes::IntoCow;
+    ///
+    /// let mut buffer = [b'a', 0xff];
+    /// let cow = IoSliceMut::new(&mut buffer).into_cow();
+    /// buffer[0] = b'b';
+    /// assert_eq!(cow.as_ref(), b"a\xff");
+    /// ```
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, [u8]>
+    where
+        Self: 'a,
+    {
+        // The MSRV has no consuming accessor that preserves the buffer lifetime.
+        // SAFETY: IoSliceMut borrows initialized bytes for its buffer lifetime,
+        // which outlives 'a. Consuming the descriptor relinquishes its exclusive
+        // access; it owns no allocation and dropping it leaves the buffer alive.
+        // The pointer and length describe the current, possibly advanced view.
+        Cow::Borrowed(unsafe { std::slice::from_raw_parts(self.as_ptr(), self.len()) })
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &IoSliceMut<'_> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut IoSliceMut<'_> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::io::IoSliceMut;
 
-    use crate::AsBytes;
+    use crate::{AsBytes, IntoCow};
 
     #[test]
     fn as_bytes_io_slice_mut_exposes_stable_contents() {
@@ -169,6 +241,52 @@ mod tests {
         let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         assert_eq!(&source, b"prefixtext");
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let mut buffer = *b"a\xff";
+        let source = IoSliceMut::new(&mut buffer);
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut buffer = *b"a\xff";
+        let mut source = IoSliceMut::new(&mut buffer);
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_retains_advanced_view_after_descriptor_is_dropped() {
+        let mut source = *b"xa\xff";
+        let address = source[1..].as_ptr();
+        let value: Cow<'_, [u8]> = {
+            let mut storage = IoSliceMut::new(&mut source);
+            storage.advance(1);
+            IntoCow::into_cow(storage)
+        };
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(value.as_ref(), b"a\xff");
+        assert_eq!(value.as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_fully_advanced_view_is_empty() {
+        let mut source = *b"a\xff";
+        let mut storage = IoSliceMut::new(&mut source);
+        storage.advance(2);
+        let value = IntoCow::into_cow(storage);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert!(value.is_empty());
     }
 
     #[test]

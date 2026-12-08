@@ -64,6 +64,49 @@ impl AsStr for Cow<'_, String> {
     }
 }
 
+/// Borrows the referenced string as [`str`](prim@str) or transfers the owned string.
+impl crate::IntoCow for Cow<'_, String> {
+    type Borrowed = str;
+
+    /// Keeps borrowed storage borrowed and transfers owned storage.
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, str>
+    where
+        Self: 'a,
+    {
+        match self {
+            Cow::Borrowed(value) => Cow::Borrowed(value.as_str()),
+            Cow::Owned(value) => Cow::Owned(value),
+        }
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &Cow<'_, String> {
+    type Borrowed = str;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(Cow::as_ref(self).as_str())
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut Cow<'_, String> {
+    type Borrowed = str;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(Cow::as_ref(self).as_str())
+    }
+}
+
 #[cfg(test)]
 // Cow<String> has its own implementation to exercise.
 #[allow(clippy::owned_cow)]
@@ -72,7 +115,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::{AsBytes, AsStr, Sealed, Token};
+    use crate::{AsBytes, AsStr, IntoCow};
 
     #[test]
     fn as_str_cow_string_owned_matches_bytes_and_deref() {
@@ -225,6 +268,54 @@ mod tests {
                 assert_eq!(bytes.as_ptr(), address);
             }
         }
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source: Cow<'_, String> = Cow::Owned(String::from("étext"));
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, str> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source: Cow<'_, String> = Cow::Owned(String::from("étext"));
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, str> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_borrowed_keeps_original_slice() {
+        let mut source = String::with_capacity(32);
+        source.push_str("étext");
+        let address = source.as_ptr();
+        let storage: Cow<'_, String> = Cow::Borrowed(&source);
+        let value: Cow<'_, str> = IntoCow::into_cow(storage);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(value.as_ref(), "étext");
+        assert_eq!(value.as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_owned_transfers_buffer_and_capacity() {
+        let mut source = String::with_capacity(32);
+        source.push_str("étext");
+        let address = source.as_ptr();
+        let capacity = source.capacity();
+        let storage: Cow<'_, String> = Cow::Owned(source);
+        let value: Cow<'_, str> = IntoCow::into_cow(storage);
+        let Cow::Owned(owned) = value else {
+            panic!("expected owned storage")
+        };
+        assert_eq!(owned, "étext");
+        assert_eq!(owned.as_ptr(), address);
+        assert_eq!(owned.capacity(), capacity);
     }
 
     #[test]
@@ -421,7 +512,7 @@ mod tests {
         let storage: Box<Cow<'static, String>> = Box::new(Cow::Owned(String::from("text")));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::box_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -434,7 +525,7 @@ mod tests {
         let storage: Rc<Cow<'static, String>> = Rc::new(Cow::Owned(String::from("text")));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::rc_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -447,7 +538,7 @@ mod tests {
         let storage: Arc<Cow<'static, String>> = Arc::new(Cow::Owned(String::from("text")));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::arc_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -460,7 +551,7 @@ mod tests {
         let storage: Box<Cow<'static, String>> = Box::new(Cow::Owned(String::from("text")));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::box_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -473,7 +564,7 @@ mod tests {
         let storage: Rc<Cow<'static, String>> = Rc::new(Cow::Owned(String::from("text")));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::rc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -486,7 +577,7 @@ mod tests {
         let storage: Arc<Cow<'static, String>> = Arc::new(Cow::Owned(String::from("text")));
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::arc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);

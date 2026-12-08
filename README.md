@@ -14,6 +14,7 @@
 [`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html) provides byte access and conversions for both byte buffers and
 strings. [`AsStr`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsStr.html) provides direct string access and conversions for string
 types. Both support borrowed, owned, and shared storage.
+[`IntoCow`](https://docs.rs/stringbytes/latest/stringbytes/into_cow/trait.IntoCow.html) converts storage into a borrowed or owned [`Cow`](https://doc.rust-lang.org/stable/alloc/borrow/enum.Cow.html).
 
 ## Choosing a bound
 
@@ -45,8 +46,22 @@ print_text("hello");
 print_text(Arc::new(String::from("hello")));
 ```
 
-See the supported types for [`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html#foreign-impls) and
-[`AsStr`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsStr.html#foreign-impls).
+Use [`IntoCow`](https://docs.rs/stringbytes/latest/stringbytes/into_cow/trait.IntoCow.html) to preserve borrowed storage when converting:
+
+```rust
+use std::borrow::Cow;
+use stringbytes::IntoCow;
+
+fn into_storage<'a, T: IntoCow + 'a>(value: T) -> Cow<'a, T::Borrowed> {
+    value.into_cow()
+}
+
+assert!(matches!(into_storage("hello"), Cow::Borrowed("hello")));
+assert!(matches!(into_storage(String::from("hello")), Cow::Owned(_)));
+```
+
+See the supported types for [`AsBytes`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsBytes.html#foreign-impls),
+[`AsStr`](https://docs.rs/stringbytes/latest/stringbytes/trait.AsStr.html#foreign-impls), and [`IntoCow`](https://docs.rs/stringbytes/latest/stringbytes/into_cow/trait.IntoCow.html#foreign-impls).
 
 Implementations expose a consistent byte sequence. Byte conversions and
 successful checked string conversions preserve that sequence.
@@ -83,7 +98,7 @@ assert_eq!(original, *b"hi\xff");
 
 ```rust
 use std::borrow::Cow;
-use stringbytes::AsBytes;
+use stringbytes::{AsBytes, IntoCow};
 
 let bytes: &[u8] = b"hello";
 assert_eq!(bytes.as_bytes(), b"hello");
@@ -95,6 +110,11 @@ assert_eq!(bytes.try_borrow_str()?, "hello");
 assert!(matches!(bytes.to_string_lossy(), Cow::Borrowed("hello")));
 let invalid: &[u8] = b"he\xfflo";
 assert_eq!(invalid.to_string_lossy(), "he�lo");
+
+// Keep the byte slice borrowed, including when it contains invalid UTF-8.
+let borrowed: Cow<'_, [u8]> = invalid.into_cow();
+assert!(matches!(borrowed, Cow::Borrowed(_)));
+assert!(std::ptr::eq(borrowed.as_ref(), invalid));
 
 ```
 

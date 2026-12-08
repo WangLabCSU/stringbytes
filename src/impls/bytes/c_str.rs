@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::CStr;
 
 use crate::impls::impl_as_bytes;
@@ -37,13 +38,39 @@ impl Sealed for CStr {
     }
 }
 
+/// Borrows the C string without copying, including its trailing NUL.
+impl crate::IntoCow for &CStr {
+    type Borrowed = CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
+/// Borrows the C string without copying, including its trailing NUL.
+impl crate::IntoCow for &mut CStr {
+    type Borrowed = CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::ffi::CStr;
     use std::ffi::CString;
 
-    use crate::{AsBytes, Sealed, Token};
+    use crate::{AsBytes, IntoCow};
 
     #[test]
     fn as_bytes_c_str_exposes_stable_contents() {
@@ -88,6 +115,26 @@ mod tests {
             }
             assert_eq!(AsBytes::as_bytes(storage), input);
         }
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source = CString::from(c"a\xff").into_boxed_c_str();
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, CStr> = IntoCow::into_cow(source.as_ref());
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source = CString::from(c"a\xff").into_boxed_c_str();
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, CStr> = IntoCow::into_cow(source.as_mut());
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
     }
 
     #[test]
@@ -195,7 +242,7 @@ mod tests {
             let storage: Box<CStr> = Box::<CStr>::from(CStr::from_bytes_with_nul(input).unwrap());
             let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
-            let value = <CStr as Sealed>::box_into_bytes(storage, Token);
+            let value = AsBytes::into_bytes(storage);
             assert_eq!(value, expected.as_bytes());
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -214,7 +261,7 @@ mod tests {
             let storage: Box<CStr> = Box::<CStr>::from(CStr::from_bytes_with_nul(input).unwrap());
             let address = AsBytes::as_bytes(&storage).as_ptr();
             let capacity = input.len();
-            let value = <CStr as Sealed>::box_into_string(storage, Token).unwrap();
+            let value = AsBytes::try_into_string(storage).unwrap();
             assert_eq!(value, expected);
             assert_eq!(value.capacity(), capacity);
             if capacity != 0 {
@@ -228,7 +275,7 @@ mod tests {
         let storage = Box::<CStr>::from(c"ok\xff");
         let address = AsBytes::as_bytes(&storage).as_ptr();
 
-        let error = Sealed::box_into_string(storage, Token).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
@@ -276,7 +323,7 @@ mod tests {
         let bytes = AsBytes::as_bytes(&source);
         assert_eq!(bytes, b"a\xff");
         let value: std::borrow::Cow<'_, std::ffi::CStr> = source.into();
-        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(value, Cow::Borrowed(_)));
         assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
         assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
     }

@@ -1,3 +1,12 @@
+//! `Box<T>` does not implement `IntoCow`; borrow its contents for that conversion.
+//!
+//! ```compile_fail,E0277
+//! use stringbytes::IntoCow;
+//!
+//! fn convert<T: IntoCow>(_: T) {}
+//! convert(Box::new(String::from("text")));
+//! ```
+
 use std::borrow::Cow;
 
 use crate::impls::pointer::impl_as_bytes_for_pointer;

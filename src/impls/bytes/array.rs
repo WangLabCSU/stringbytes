@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::impls::impl_as_bytes;
 use crate::{Sealed, Token};
 
@@ -33,6 +35,45 @@ impl<const N: usize> Sealed for [u8; N] {
     }
 }
 
+/// Copies the array into an owned byte buffer.
+impl<const N: usize> crate::IntoCow for [u8; N] {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, [u8]>
+    where
+        Self: 'a,
+    {
+        Cow::Owned(self.to_vec())
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl<const N: usize> crate::IntoCow for &[u8; N] {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl<const N: usize> crate::IntoCow for &mut [u8; N] {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
@@ -40,7 +81,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use crate::{AsBytes, Sealed, Token};
+    use crate::{AsBytes, IntoCow};
 
     // Native stack regressions need an array larger than the 64 KiB worker
     // stack. Under Miri, smaller inputs suffice to check the same conversions.
@@ -144,6 +185,40 @@ mod tests {
         let storage: [u8; 0] = [];
         let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"");
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source = *b"a\xff";
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source = *b"a\xff";
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_array_owns_bytes() {
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(*b"a\xff");
+        assert!(matches!(value, Cow::Owned(_)));
+        assert_eq!(value.as_ref(), b"a\xff");
+    }
+
+    #[test]
+    fn into_cow_empty_array() {
+        let value: Cow<'_, [u8]> = IntoCow::into_cow([]);
+        assert!(matches!(value, Cow::Owned(_)));
+        assert!(value.is_empty());
     }
 
     #[test]
@@ -328,7 +403,7 @@ mod tests {
         let storage = Box::new(*b"text");
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::box_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -340,7 +415,7 @@ mod tests {
     fn box_into_bytes_empty_array_has_no_allocation() {
         let storage = Box::new([0_u8; 0]);
         let capacity = 0;
-        let value = Sealed::box_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"");
         assert_eq!(value.capacity(), capacity);
     }
@@ -356,7 +431,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<[u8; LARGE_ARRAY_LEN]> = Rc::from(storage);
-                Sealed::rc_into_bytes(storage, Token)
+                AsBytes::into_bytes(storage)
             })
             .unwrap()
             .join()
@@ -375,7 +450,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<[u8; LARGE_ARRAY_LEN]> = Arc::from(storage);
-                Sealed::arc_into_bytes(storage, Token)
+                AsBytes::into_bytes(storage)
             })
             .unwrap()
             .join()
@@ -388,7 +463,7 @@ mod tests {
         let storage = Box::new(*b"text");
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 4;
-        let value = Sealed::box_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -401,7 +476,7 @@ mod tests {
         let storage = Box::new(*b"ok\xff");
         let address = AsBytes::as_bytes(&storage).as_ptr();
 
-        let error = Sealed::box_into_string(storage, Token).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();
@@ -413,7 +488,7 @@ mod tests {
     fn box_into_string_empty_array_has_no_allocation() {
         let storage = Box::new([0_u8; 0]);
         let capacity = 0;
-        let value = Sealed::box_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "");
         assert_eq!(value.capacity(), capacity);
     }
@@ -429,7 +504,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Rc<[u8; LARGE_ARRAY_LEN]> = Rc::from(storage);
-                Sealed::rc_into_string(storage, Token).unwrap()
+                AsBytes::try_into_string(storage).unwrap()
             })
             .unwrap()
             .join()
@@ -440,7 +515,7 @@ mod tests {
     #[test]
     fn rc_into_string_array_returns_original_on_error() {
         let storage: Rc<[u8; 3]> = Rc::new(*b"ok\xff");
-        let error = Sealed::rc_into_string(storage, Token).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         assert_eq!(AsBytes::as_bytes(&error.into_inner()), b"ok\xff");
@@ -457,7 +532,7 @@ mod tests {
             .stack_size(64 * 1024)
             .spawn(move || {
                 let storage: Arc<[u8; LARGE_ARRAY_LEN]> = Arc::from(storage);
-                Sealed::arc_into_string(storage, Token).unwrap()
+                AsBytes::try_into_string(storage).unwrap()
             })
             .unwrap()
             .join()
@@ -468,7 +543,7 @@ mod tests {
     #[test]
     fn arc_into_string_array_returns_original_on_error() {
         let storage: Arc<[u8; 3]> = Arc::new(*b"ok\xff");
-        let error = Sealed::arc_into_string(storage, Token).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         assert_eq!(AsBytes::as_bytes(&error.into_inner()), b"ok\xff");
@@ -509,7 +584,7 @@ mod tests {
         let bytes = AsBytes::as_bytes(&source);
         assert_eq!(bytes, b"a\xff");
         let value: std::borrow::Cow<'_, [u8]> = (&source).into();
-        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(value, Cow::Borrowed(_)));
         assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
         assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
     }

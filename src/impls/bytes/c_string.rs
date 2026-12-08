@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::CString;
 
 use crate::impls::{impl_as_bytes, impl_sealed_for_sized};
@@ -31,6 +32,46 @@ impl_as_bytes!(
 
 impl_sealed_for_sized!(CString);
 
+/// Transfers the C string without copying, retaining its trailing NUL.
+impl crate::IntoCow for CString {
+    type Borrowed = std::ffi::CStr;
+
+    /// Transfers the owned value without copying its contents.
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Owned(self)
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &CString {
+    type Borrowed = std::ffi::CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self.as_c_str())
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut CString {
+    type Borrowed = std::ffi::CStr;
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self.as_c_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
@@ -38,7 +79,7 @@ mod tests {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use crate::{AsBytes, Sealed, Token};
+    use crate::{AsBytes, IntoCow};
 
     #[test]
     fn as_bytes_c_string_exposes_stable_contents() {
@@ -126,6 +167,37 @@ mod tests {
                 assert_eq!(bytes.as_ptr(), address);
             }
         }
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source = CString::from(c"a\xff");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, std::ffi::CStr> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source = CString::from(c"a\xff");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, std::ffi::CStr> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_preserves_allocation_and_nul() {
+        let source = CString::from(c"a\xff");
+        let address = source.as_ptr();
+        let value: Cow<'_, std::ffi::CStr> = IntoCow::into_cow(source);
+        assert!(matches!(value, Cow::Owned(_)));
+        assert_eq!(value.to_bytes_with_nul(), b"a\xff\0");
+        assert_eq!(value.as_ptr(), address);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
     }
 
     #[test]
@@ -294,7 +366,7 @@ mod tests {
         let storage: Box<CString> = Box::new(CString::new("text").unwrap());
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = Sealed::box_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -307,7 +379,7 @@ mod tests {
         let storage: Rc<CString> = Rc::new(CString::new("text").unwrap());
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = Sealed::rc_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -320,7 +392,7 @@ mod tests {
         let storage: Arc<CString> = Arc::new(CString::new("text").unwrap());
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = Sealed::arc_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -333,7 +405,7 @@ mod tests {
         let storage: Box<CString> = Box::new(CString::new("text").unwrap());
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = Sealed::box_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -346,7 +418,7 @@ mod tests {
         let storage: Rc<CString> = Rc::new(CString::new("text").unwrap());
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = Sealed::rc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -359,7 +431,7 @@ mod tests {
         let storage: Arc<CString> = Arc::new(CString::new("text").unwrap());
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = 5;
-        let value = Sealed::arc_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -402,7 +474,7 @@ mod tests {
         let address = AsBytes::as_bytes(&source).as_ptr();
         assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
         let value: std::borrow::Cow<'_, std::ffi::CStr> = source.into();
-        assert!(matches!(value, std::borrow::Cow::Owned(_)));
+        assert!(matches!(value, Cow::Owned(_)));
         assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
         assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
         let owned = value.into_owned();

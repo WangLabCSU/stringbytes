@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::IoSlice;
 
 use crate::impls::impl_as_bytes;
@@ -22,12 +23,70 @@ impl_as_bytes!(
 
 impl Sealed for IoSlice<'_> {}
 
+/// Retains a shared borrow of the I/O view's remaining bytes.
+impl crate::IntoCow for IoSlice<'_> {
+    type Borrowed = [u8];
+
+    /// Retains the underlying buffer's shared borrow.
+    ///
+    /// The result cannot outlive that buffer:
+    ///
+    /// ```compile_fail,E0597
+    /// use std::io::IoSlice;
+    /// use stringbytes::IntoCow;
+    ///
+    /// let cow;
+    /// {
+    ///     let buffer = [b'a', 0xff];
+    ///     cow = IoSlice::new(&buffer).into_cow();
+    /// }
+    /// assert_eq!(cow.as_ref(), b"a\xff");
+    /// ```
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, [u8]>
+    where
+        Self: 'a,
+    {
+        // The MSRV has no accessor that preserves the original borrow lifetime.
+        // SAFETY: IoSlice wraps an immutable borrow of initialized bytes for
+        // its buffer lifetime, which outlives 'a. The descriptor owns no
+        // allocation; dropping it leaves the current view's buffer alive.
+        Cow::Borrowed(unsafe { std::slice::from_raw_parts(self.as_ptr(), self.len()) })
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &IoSlice<'_> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
+/// Borrows the referenced contents without copying.
+impl crate::IntoCow for &mut IoSlice<'_> {
+    type Borrowed = [u8];
+
+    #[inline]
+    fn into_cow<'a>(self) -> Cow<'a, Self::Borrowed>
+    where
+        Self: 'a,
+    {
+        Cow::Borrowed(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
     use std::io::IoSlice;
 
-    use crate::AsBytes;
+    use crate::{AsBytes, IntoCow};
 
     #[test]
     fn as_bytes_io_slice_exposes_stable_contents() {
@@ -145,6 +204,50 @@ mod tests {
         storage.advance(6);
         let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
+    }
+
+    #[test]
+    fn into_cow_shared_reference_borrows_contents() {
+        let source = IoSlice::new(b"a\xff");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_mutable_reference_borrows_contents() {
+        let mut source = IoSlice::new(b"a\xff");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        let value: Cow<'_, [u8]> = IntoCow::into_cow(&mut source);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(value.as_ref()), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(value.as_ref()).as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_retains_advanced_view_after_descriptor_is_dropped() {
+        let source = *b"xa\xff";
+        let address = source[1..].as_ptr();
+        let value: Cow<'_, [u8]> = {
+            let mut storage = IoSlice::new(&source);
+            storage.advance(1);
+            IntoCow::into_cow(storage)
+        };
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert_eq!(value.as_ref(), b"a\xff");
+        assert_eq!(value.as_ptr(), address);
+    }
+
+    #[test]
+    fn into_cow_fully_advanced_view_is_empty() {
+        let source = *b"a\xff";
+        let mut storage = IoSlice::new(&source);
+        storage.advance(2);
+        let value = IntoCow::into_cow(storage);
+        assert!(matches!(value, Cow::Borrowed(_)));
+        assert!(value.is_empty());
     }
 
     #[test]
