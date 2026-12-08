@@ -9,7 +9,12 @@ impl_as_bytes_for_pointer!(
     /// conversions. Consuming the reference leaves the value in place;
     /// owned byte and string results copy its contents.
     /// UTF-8 validation follows `T`'s string conversions.
-    &mut T => to_bytes
+    &mut T {
+        #[inline]
+        fn into_bytes(self) -> Vec<u8> {
+            T::to_bytes(self)
+        }
+    }
 );
 
 /// Borrows the referenced text without checking UTF-8. Consuming the

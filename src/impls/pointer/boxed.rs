@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 
 use crate::impls::pointer::impl_as_bytes_for_pointer;
-use crate::Token;
 
 impl_as_bytes_for_pointer!(
     /// Borrows the boxed value's bytes and delegates string conversions to `T`.
@@ -11,7 +10,23 @@ impl_as_bytes_for_pointer!(
     /// allocation or an inner buffer when `T` supports it, and copy otherwise.
     /// Copying conversions leave the boxed value unchanged.
     /// UTF-8 validation follows `T`'s string conversions.
-    Box<T> => box_into_bytes(Token), box_into_string
+    Box<T> {
+        #[inline]
+        fn into_bytes(self) -> Vec<u8> {
+            T::box_into_bytes(self, crate::Token)
+        }
+
+        /// Consumes the pointer using the pointed-to value's string conversion.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`FromUtf8Error`](crate::FromUtf8Error) containing the original
+        /// pointer if the bytes are not valid UTF-8.
+        #[inline]
+        fn try_into_string(self) -> Result<String, crate::FromUtf8Error<Self>> {
+            T::box_into_string(self, crate::Token)
+        }
+    }
 );
 
 /// Borrows the boxed text without checking UTF-8. Consuming transfers the
@@ -33,7 +48,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::impls::impl_sealed_for_sized;
-    use crate::{AsBytes, AsStr, Sealed, Token};
+    use crate::{AsBytes, AsStr};
 
     // Records dispatch only; each test asserts its own expected calls.
     struct RecordingStorage<'a> {
@@ -960,7 +975,7 @@ mod tests {
         let storage = Box::new(source);
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
-        let value = Sealed::box_into_bytes(storage, Token);
+        let value = AsBytes::into_bytes(storage);
         assert_eq!(value, b"text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -976,7 +991,7 @@ mod tests {
         let storage = Box::new(source);
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
-        let value = Sealed::box_into_string(storage, Token).unwrap();
+        let value = AsBytes::try_into_string(storage).unwrap();
         assert_eq!(value, "text");
         if capacity != 0 {
             assert_eq!(value.as_ptr(), address);
@@ -993,7 +1008,7 @@ mod tests {
         let address = AsBytes::as_bytes(&storage).as_ptr();
         let capacity = source_capacity;
         let storage_address = std::ptr::from_ref(&*storage);
-        let error = Sealed::box_into_string(storage, Token).unwrap_err();
+        let error = AsBytes::try_into_string(storage).unwrap_err();
         assert_eq!(error.utf8_error().valid_up_to(), 2);
         assert_eq!(error.utf8_error().error_len(), Some(1));
         let value = error.into_inner();

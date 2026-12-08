@@ -8,8 +8,7 @@ mod rc;
 // A blanket Deref implementation could expose different bytes on each call.
 // Limit delegation to the pointer types below.
 macro_rules! impl_as_bytes_for_pointer {
-    ($(#[$attr:meta])* $pointer:ty => $into_bytes:ident $(($token:expr))? $(, $into_string:ident)? $(,)?) => {
-        // Delegate conversions when this pointer is itself owned by another.
+    ($(#[$attr:meta])* $pointer:ty { $($methods:item)* }) => {
         $crate::impls::impl_sealed_for_sized!([T: $crate::AsBytes + ?Sized]; $pointer);
 
         $(#[$attr])*
@@ -27,13 +26,7 @@ macro_rules! impl_as_bytes_for_pointer {
                 T::to_bytes(&**self)
             }
 
-            /// Consumes the pointer and converts its contents into bytes.
-            ///
-            /// Allocation reuse follows this pointer's conversion rules.
-            #[inline]
-            fn into_bytes(self) -> Vec<u8> {
-                T::$into_bytes(self $(, $token)?)
-            }
+            $($methods)*
 
             /// Borrows a string slice using the pointed-to value's UTF-8 checks.
             ///
@@ -64,22 +57,6 @@ macro_rules! impl_as_bytes_for_pointer {
             fn to_string_lossy(&self) -> Cow<'_, str> {
                 T::to_string_lossy(&**self)
             }
-
-            $(
-            /// Consumes the pointer and converts its contents into a string.
-            ///
-            /// Allocation reuse and UTF-8 checks follow the pointed-to value's
-            /// conversion for this pointer.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`FromUtf8Error`](crate::FromUtf8Error) containing the
-            /// original pointer if the bytes are not valid UTF-8.
-            #[inline]
-            fn try_into_string(self) -> Result<String, $crate::FromUtf8Error<Self>> {
-                T::$into_string(self, $crate::Token)
-            }
-            )?
         }
     };
 }

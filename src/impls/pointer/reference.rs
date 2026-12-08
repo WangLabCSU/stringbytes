@@ -8,7 +8,12 @@ impl_as_bytes_for_pointer!(
     /// Consuming the reference leaves the referenced value in place.
     /// Owned byte and string results copy its contents. UTF-8 validation
     /// follows `T`'s string conversions.
-    &T => to_bytes
+    &T {
+        #[inline]
+        fn into_bytes(self) -> Vec<u8> {
+            T::to_bytes(self)
+        }
+    }
 );
 
 /// Borrows the referenced text without checking UTF-8. Consuming the
@@ -691,7 +696,7 @@ mod tests {
         let bytes = AsBytes::as_bytes(&source);
         assert_eq!(bytes, b"a\xff");
         let value: std::borrow::Cow<'_, [u8]> = (&source).into();
-        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(value, Cow::Borrowed(_)));
         assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
         assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
     }
@@ -702,7 +707,7 @@ mod tests {
         let bytes = AsBytes::as_bytes(&source);
         assert_eq!(bytes, "étext".as_bytes());
         let value: std::borrow::Cow<'_, str> = (&source).into();
-        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(value, Cow::Borrowed(_)));
         assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
         assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
         assert_eq!(crate::AsStr::as_str(&value), "étext");
@@ -714,7 +719,7 @@ mod tests {
         let bytes = AsBytes::as_bytes(&source);
         assert_eq!(bytes, b"a\xff");
         let value: std::borrow::Cow<'_, std::ffi::CStr> = (&source).into();
-        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(value, Cow::Borrowed(_)));
         assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
         assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
     }

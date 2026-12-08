@@ -113,6 +113,8 @@ pub trait Sealed {
         (*self).to_bytes()
     }
 
+    // Keep string conversions separate so text types can use pointer-specific
+    // implementations instead of going through the default byte conversion.
     /// Converts the contents of a [`Box`] into a [`String`].
     ///
     /// Allocation reuse follows [`Self::box_into_bytes`].
