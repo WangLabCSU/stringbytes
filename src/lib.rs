@@ -227,6 +227,10 @@ use sealed::{Sealed, Token};
 ///   byte contents unless the value is modified. Operations through shared
 ///   references (`&self`) may use interior mutability to update internal state,
 ///   but do not change the bytes returned by [`Self::as_bytes`].
+/// - [`Self::to_bytes`] and [`Self::into_bytes`] preserve the bytes returned by
+///   [`as_bytes`](Self::as_bytes).
+/// - Successful calls to [`Self::try_borrow_str`], [`Self::try_to_string`], and
+///   [`Self::try_into_string`] preserve the bytes returned by [`as_bytes`](Self::as_bytes).
 /// - If [`AsRef<[u8]>`](AsRef) is implemented, it borrows the same slice as
 ///   [`as_bytes`](Self::as_bytes).
 /// - If [`AsMut<[u8]>`](AsMut) is implemented, it mutably borrows that same slice.
@@ -234,13 +238,21 @@ use sealed::{Sealed, Token};
 ///   [`Target`](std::ops::Deref::Target) also implements [`AsBytes`].
 ///   Calling [`as_bytes`](Self::as_bytes) on `self` or its dereference target
 ///   borrows the same slice.
-/// - [`Self::to_bytes`] and [`Self::into_bytes`] preserve the bytes returned by
+/// - If [`Borrow<B>`](std::borrow::Borrow) is implemented and `B` implements
+///   [`AsBytes`], calling [`as_bytes`](Self::as_bytes) on `self` or the result of
+///   [`borrow`](std::borrow::Borrow::borrow) borrows the same slice.
+/// - If [`ToOwned`] is implemented, its [`Owned`](ToOwned::Owned) type also
+///   implements [`AsBytes`]. [`to_owned`](ToOwned::to_owned) and
+///   [`clone_into`](ToOwned::clone_into) preserve the bytes returned by
 ///   [`as_bytes`](Self::as_bytes).
-/// - Successful calls to [`Self::try_borrow_str`], [`Self::try_to_string`], and
-///   [`Self::try_into_string`] preserve the bytes returned by [`as_bytes`](Self::as_bytes).
+/// - If [`Into<Cow<'a, B>>`](Into) is implemented, the resulting [`Cow`], its
+///   borrowed type `B`, and its owned type [`B::Owned`](ToOwned::Owned) all
+///   implement [`AsBytes`]. The conversion preserves the bytes returned by
+///   [`as_bytes`](Self::as_bytes).
 ///
-/// The rules for [`AsRef`], [`AsMut`], and [`Deref`](std::ops::Deref) apply only
-/// when those traits are implemented; they are not required by [`AsBytes`].
+/// The rules for [`AsRef`], [`AsMut`], [`Deref`](std::ops::Deref),
+/// [`Borrow`](std::borrow::Borrow), [`ToOwned`], and [`Into<Cow<'a, B>>`](Into)
+/// apply only when those traits are implemented; they are not required by [`AsBytes`].
 ///
 /// # Dyn compatibility
 ///
@@ -516,13 +528,24 @@ pub trait AsBytes: Sealed {
 ///
 /// # Guarantees
 ///
-/// If [`Deref`](std::ops::Deref) is implemented, its
-/// [`Target`](std::ops::Deref::Target) also implements [`AsStr`].
-/// Calling [`as_str`](Self::as_str) on `self` or its dereference target borrows
-/// the same string slice.
+/// - If [`Deref`](std::ops::Deref) is implemented, its
+///   [`Target`](std::ops::Deref::Target) also implements [`AsStr`].
+///   Calling [`as_str`](Self::as_str) on `self` or its dereference target borrows
+///   the same string slice.
+/// - If [`Borrow<B>`](std::borrow::Borrow) is implemented and `B` implements
+///   [`AsStr`], calling [`as_str`](Self::as_str) on `self` or the result of
+///   [`borrow`](std::borrow::Borrow::borrow) borrows the same string slice.
+/// - If [`ToOwned`] is implemented, its [`Owned`](ToOwned::Owned) type also
+///   implements [`AsStr`]. [`to_owned`](ToOwned::to_owned) and
+///   [`clone_into`](ToOwned::clone_into) preserve the string contents exposed by
+///   [`as_str`](Self::as_str).
+/// - If [`Into<Cow<'a, B>>`](Into) is implemented, the resulting [`Cow`], its
+///   borrowed type `B`, and its owned type [`B::Owned`](ToOwned::Owned) all
+///   implement [`AsStr`]. The conversion preserves the string contents exposed
+///   by [`as_str`](Self::as_str).
 ///
-/// This rule applies only when [`Deref`](std::ops::Deref) is implemented;
-/// it is not required by [`AsStr`].
+/// These rules apply only when the corresponding traits are implemented;
+/// they are not required by [`AsStr`].
 pub trait AsStr: AsBytes {
     /// Returns a string slice borrowing the same bytes as [`AsBytes::as_bytes`].
     ///

@@ -429,4 +429,18 @@ mod tests {
         assert_eq!(value, "text");
         assert_eq!(&source, b"prefixtext");
     }
+
+    #[test]
+    fn borrow_advanced_io_slice_mut_exposes_same_slice() {
+        let mut buffer = *b"prefixa\xff";
+        let mut source = std::io::IoSliceMut::new(&mut buffer);
+        source.advance(6);
+        let borrowed: &std::io::IoSliceMut<'_> = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
 }

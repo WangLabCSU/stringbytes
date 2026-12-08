@@ -804,4 +804,33 @@ mod tests {
         }
         assert_eq!(value.capacity(), capacity);
     }
+
+    #[test]
+    fn borrow_sliced_bytes_exposes_same_slice() {
+        let source = ::bytes::Bytes::from_static(b"prefixa\xff").slice(6..);
+        let borrowed: &[u8] = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_sliced_bytes_preserves_contents() {
+        let source = ::bytes::Bytes::from_static(b"prefixa\xff").slice(6..);
+        let owned: ::bytes::Bytes = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_sliced_bytes_replaces_contents() {
+        let source = ::bytes::Bytes::from_static(b"prefixa\xff").slice(6..);
+        let mut target: ::bytes::Bytes = ::bytes::Bytes::from_static(b"old");
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
 }

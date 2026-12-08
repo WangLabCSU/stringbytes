@@ -1327,4 +1327,69 @@ mod tests {
         assert_eq!(&*shared, "étext");
         assert_eq!(Arc::strong_count(&shared), 1);
     }
+
+    #[test]
+    fn borrow_arc_vec_exposes_same_slice() {
+        let source = std::sync::Arc::new(b"a\xff".to_vec());
+        let borrowed: &Vec<u8> = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn borrow_arc_string_exposes_same_slice() {
+        let source = std::sync::Arc::new(String::from("étext"));
+        let borrowed: &String = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(crate::AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(
+            crate::AsStr::as_str(&source),
+            crate::AsStr::as_str(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_arc_vec_preserves_contents() {
+        let source = std::sync::Arc::new(b"a\xff".to_vec());
+        let owned: std::sync::Arc<Vec<u8>> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn to_owned_arc_string_preserves_contents() {
+        let source = std::sync::Arc::new(String::from("étext"));
+        let owned: std::sync::Arc<String> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&owned), "étext");
+    }
+
+    #[test]
+    fn clone_into_arc_vec_replaces_contents() {
+        let source = std::sync::Arc::new(b"a\xff".to_vec());
+        let mut target: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(b"old".to_vec());
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_arc_string_replaces_contents() {
+        let source = std::sync::Arc::new(String::from("étext"));
+        let mut target: std::sync::Arc<String> = std::sync::Arc::new(String::from("old"));
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&target), "étext");
+    }
 }

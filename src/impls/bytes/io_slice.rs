@@ -367,4 +367,36 @@ mod tests {
         let value = AsBytes::into_string_lossy(storage);
         assert_eq!(value, "text");
     }
+
+    #[test]
+    fn borrow_advanced_io_slice_exposes_same_slice() {
+        let mut source = std::io::IoSlice::new(b"prefixa\xff");
+        source.advance(6);
+        let borrowed: &std::io::IoSlice<'_> = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_advanced_io_slice_preserves_contents() {
+        let mut source = std::io::IoSlice::new(b"prefixa\xff");
+        source.advance(6);
+        let owned: std::io::IoSlice<'_> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_advanced_io_slice_replaces_contents() {
+        let mut source = std::io::IoSlice::new(b"prefixa\xff");
+        source.advance(6);
+        let mut target: std::io::IoSlice<'_> = std::io::IoSlice::new(b"old");
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
 }

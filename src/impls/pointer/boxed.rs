@@ -1067,4 +1067,69 @@ mod tests {
         assert_eq!(&*source, "étext");
         assert_eq!(Arc::strong_count(&source), 1);
     }
+
+    #[test]
+    fn borrow_box_slice_exposes_same_slice() {
+        let source: Box<[u8]> = Box::from(b"a\xff".as_slice());
+        let borrowed: &[u8] = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn borrow_box_str_exposes_same_slice() {
+        let source: Box<str> = Box::from("étext");
+        let borrowed: &str = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(crate::AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(
+            crate::AsStr::as_str(&source),
+            crate::AsStr::as_str(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_box_slice_preserves_contents() {
+        let source: Box<[u8]> = Box::from(b"a\xff".as_slice());
+        let owned: Box<[u8]> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn to_owned_box_str_preserves_contents() {
+        let source: Box<str> = Box::from("étext");
+        let owned: Box<str> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&owned), "étext");
+    }
+
+    #[test]
+    fn clone_into_box_slice_replaces_contents() {
+        let source: Box<[u8]> = Box::from(b"a\xff".as_slice());
+        let mut target: Box<[u8]> = Box::from(b"old".as_slice());
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_box_str_replaces_contents() {
+        let source: Box<str> = Box::from("étext");
+        let mut target: Box<str> = Box::from("old");
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&target), "étext");
+    }
 }

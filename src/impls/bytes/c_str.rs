@@ -240,4 +240,44 @@ mod tests {
         assert_eq!(AsBytes::as_bytes(&value), b"ok\xff");
         assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
     }
+
+    #[test]
+    fn borrow_c_str_exposes_same_slice() {
+        let source = c"a\xff";
+        let borrowed: &std::ffi::CStr = std::borrow::Borrow::borrow(source);
+        assert_eq!(AsBytes::as_bytes(source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_c_str_preserves_contents() {
+        let source = c"a\xff";
+        let owned: std::ffi::CString = ToOwned::to_owned(source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_c_str_replaces_contents() {
+        let source = c"a\xff";
+        let mut target: std::ffi::CString = std::ffi::CString::from(c"old");
+        ToOwned::clone_into(source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(source), b"a\xff");
+    }
+
+    #[test]
+    fn into_std_cow_c_str_preserves_borrowed_bytes() {
+        let source = c"a\xff";
+        let bytes = AsBytes::as_bytes(&source);
+        assert_eq!(bytes, b"a\xff");
+        let value: std::borrow::Cow<'_, std::ffi::CStr> = source.into();
+        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
+    }
 }

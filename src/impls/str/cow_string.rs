@@ -493,4 +493,78 @@ mod tests {
         }
         assert_eq!(value.capacity(), capacity);
     }
+
+    #[test]
+    fn borrow_borrowed_preserves_trait_view() {
+        let source = String::from("étext");
+        let value: Cow<'_, String> = Cow::Borrowed(&source);
+        let borrowed: &String = std::borrow::Borrow::borrow(&value);
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&value),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(AsStr::as_str(&value), "étext");
+        assert_eq!(AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(AsStr::as_str(&value), AsStr::as_str(borrowed)));
+    }
+
+    #[test]
+    fn borrow_owned_preserves_trait_view() {
+        let source = String::from("étext");
+        let value: Cow<'_, String> = Cow::Owned(source);
+        let borrowed: &String = std::borrow::Borrow::borrow(&value);
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&value),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(AsStr::as_str(&value), "étext");
+        assert_eq!(AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(AsStr::as_str(&value), AsStr::as_str(borrowed)));
+    }
+
+    #[test]
+    fn to_owned_borrowed_cow_preserves_contents() {
+        let buffer = String::from("étext");
+        let source: Cow<'_, String> = Cow::Borrowed(&buffer);
+        let value: Cow<'_, String> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&value), "étext");
+    }
+
+    #[test]
+    fn to_owned_owned_cow_preserves_contents() {
+        let buffer = String::from("étext");
+        let source: Cow<'_, String> = Cow::Owned(buffer);
+        let value: Cow<'_, String> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&value), "étext");
+    }
+
+    #[test]
+    fn clone_into_borrowed_cow_preserves_contents() {
+        let buffer = String::from("étext");
+        let source: Cow<'_, String> = Cow::Borrowed(&buffer);
+        let mut value: Cow<'_, String> = Cow::Owned(String::from("old"));
+        ToOwned::clone_into(&source, &mut value);
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&value), "étext");
+    }
+
+    #[test]
+    fn clone_into_owned_cow_preserves_contents() {
+        let buffer = String::from("étext");
+        let source: Cow<'_, String> = Cow::Owned(buffer);
+        let mut value: Cow<'_, String> = Cow::Owned(String::from("old"));
+        ToOwned::clone_into(&source, &mut value);
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&value), "étext");
+    }
 }

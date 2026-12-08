@@ -434,4 +434,50 @@ mod tests {
         }
         assert_eq!(value.capacity(), capacity);
     }
+
+    #[test]
+    fn borrow_vec_exposes_same_slice() {
+        let source = b"a\xff".to_vec();
+        let borrowed: &[u8] = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_vec_preserves_contents() {
+        let source = b"a\xff".to_vec();
+        let owned: Vec<u8> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_vec_replaces_contents() {
+        let source = b"a\xff".to_vec();
+        let mut target: Vec<u8> = b"old".to_vec();
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn into_std_cow_vec_preserves_owned_buffer() {
+        let mut source = Vec::with_capacity(32);
+        source.extend_from_slice(b"a\xff");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        let capacity = source.capacity();
+        let value: std::borrow::Cow<'_, [u8]> = source.into();
+        assert!(matches!(value, std::borrow::Cow::Owned(_)));
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
+        let owned = value.into_owned();
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&owned).as_ptr(), address);
+        assert_eq!(owned.capacity(), capacity);
+    }
 }

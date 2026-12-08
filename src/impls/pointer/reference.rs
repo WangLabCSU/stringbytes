@@ -613,4 +613,109 @@ mod tests {
         assert_ne!(value.as_ptr(), address);
         assert_eq!(source, "étext");
     }
+
+    #[test]
+    fn borrow_byte_reference_exposes_same_slice() {
+        let buffer = b"a\xff".to_vec();
+        let source: &[u8] = &buffer;
+        let borrowed: &[u8] = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn borrow_str_reference_exposes_same_slice() {
+        let buffer = String::from("étext");
+        let source: &str = &buffer;
+        let borrowed: &str = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(crate::AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(
+            crate::AsStr::as_str(&source),
+            crate::AsStr::as_str(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_byte_reference_preserves_contents() {
+        let buffer = b"a\xff".to_vec();
+        let source: &[u8] = &buffer;
+        let owned: &[u8] = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn to_owned_str_reference_preserves_contents() {
+        let buffer = String::from("étext");
+        let source: &str = &buffer;
+        let owned: &str = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&owned), "étext");
+    }
+
+    #[test]
+    fn clone_into_byte_reference_replaces_contents() {
+        let buffer = b"a\xff".to_vec();
+        let source: &[u8] = &buffer;
+        let mut target: &[u8] = b"old".as_slice();
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_str_reference_replaces_contents() {
+        let buffer = String::from("étext");
+        let source: &str = &buffer;
+        let mut target: &str = "old";
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&target), "étext");
+    }
+
+    #[test]
+    fn into_std_cow_vec_reference_preserves_borrowed_bytes() {
+        let source = b"a\xff".to_vec();
+        let bytes = AsBytes::as_bytes(&source);
+        assert_eq!(bytes, b"a\xff");
+        let value: std::borrow::Cow<'_, [u8]> = (&source).into();
+        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
+    }
+
+    #[test]
+    fn into_std_cow_string_reference_preserves_borrowed_bytes() {
+        let source = String::from("étext");
+        let bytes = AsBytes::as_bytes(&source);
+        assert_eq!(bytes, "étext".as_bytes());
+        let value: std::borrow::Cow<'_, str> = (&source).into();
+        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
+        assert_eq!(crate::AsStr::as_str(&value), "étext");
+    }
+
+    #[test]
+    fn into_std_cow_c_string_reference_preserves_borrowed_bytes() {
+        let source = std::ffi::CString::from(c"a\xff");
+        let bytes = AsBytes::as_bytes(&source);
+        assert_eq!(bytes, b"a\xff");
+        let value: std::borrow::Cow<'_, std::ffi::CStr> = (&source).into();
+        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
+    }
 }

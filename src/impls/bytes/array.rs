@@ -473,4 +473,44 @@ mod tests {
         assert_eq!(error.utf8_error().error_len(), Some(1));
         assert_eq!(AsBytes::as_bytes(&error.into_inner()), b"ok\xff");
     }
+
+    #[test]
+    fn borrow_array_exposes_same_slice() {
+        let source = *b"a\xff";
+        let borrowed: &[u8] = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_array_preserves_contents() {
+        let source = *b"a\xff";
+        let owned: [u8; 2] = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_array_replaces_contents() {
+        let source = *b"a\xff";
+        let mut target: [u8; 2] = *b"zz";
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn into_std_cow_array_reference_preserves_borrowed_bytes() {
+        let source = *b"a\xff";
+        let bytes = AsBytes::as_bytes(&source);
+        assert_eq!(bytes, b"a\xff");
+        let value: std::borrow::Cow<'_, [u8]> = (&source).into();
+        assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert!(std::ptr::eq(AsBytes::as_bytes(&value), bytes));
+    }
 }

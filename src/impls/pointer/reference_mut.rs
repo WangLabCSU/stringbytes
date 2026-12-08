@@ -657,4 +657,35 @@ mod tests {
         assert_ne!(value.as_ptr(), address);
         assert_eq!(source, "étext");
     }
+
+    #[test]
+    fn borrow_mut_byte_reference_exposes_same_slice() {
+        let mut buffer = b"a\xff".to_vec();
+        let source: &mut [u8] = &mut buffer;
+        let borrowed: &[u8] = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xff");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn borrow_mut_str_reference_exposes_same_slice() {
+        let mut buffer = String::from("étext");
+        let source: &mut str = &mut buffer;
+        let borrowed: &str = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(crate::AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(
+            crate::AsStr::as_str(&source),
+            crate::AsStr::as_str(borrowed)
+        ));
+    }
 }

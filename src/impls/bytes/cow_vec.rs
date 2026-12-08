@@ -651,4 +651,68 @@ mod tests {
         }
         assert_eq!(value.capacity(), capacity);
     }
+
+    #[test]
+    fn borrow_borrowed_preserves_trait_view() {
+        let source = b"a\xffbc".to_vec();
+        let value: Cow<'_, Vec<u8>> = Cow::Borrowed(&source);
+        let borrowed: &Vec<u8> = std::borrow::Borrow::borrow(&value);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xffbc");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xffbc");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&value),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn borrow_owned_preserves_trait_view() {
+        let source = b"a\xffbc".to_vec();
+        let value: Cow<'_, Vec<u8>> = Cow::Owned(source);
+        let borrowed: &Vec<u8> = std::borrow::Borrow::borrow(&value);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xffbc");
+        assert_eq!(AsBytes::as_bytes(borrowed), b"a\xffbc");
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&value),
+            AsBytes::as_bytes(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_borrowed_cow_preserves_contents() {
+        let buffer = b"a\xff".to_vec();
+        let source: Cow<'_, Vec<u8>> = Cow::Borrowed(&buffer);
+        let value: Cow<'_, Vec<u8>> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn to_owned_owned_cow_preserves_contents() {
+        let buffer = b"a\xff".to_vec();
+        let source: Cow<'_, Vec<u8>> = Cow::Owned(buffer);
+        let value: Cow<'_, Vec<u8>> = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_borrowed_cow_preserves_contents() {
+        let buffer = b"a\xff".to_vec();
+        let source: Cow<'_, Vec<u8>> = Cow::Borrowed(&buffer);
+        let mut value: Cow<'_, Vec<u8>> = Cow::Owned(b"old".to_vec());
+        ToOwned::clone_into(&source, &mut value);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
+
+    #[test]
+    fn clone_into_owned_cow_preserves_contents() {
+        let buffer = b"a\xff".to_vec();
+        let source: Cow<'_, Vec<u8>> = Cow::Owned(buffer);
+        let mut value: Cow<'_, Vec<u8>> = Cow::Owned(b"old".to_vec());
+        ToOwned::clone_into(&source, &mut value);
+        assert_eq!(AsBytes::as_bytes(&value), b"a\xff");
+        assert_eq!(AsBytes::as_bytes(&source), b"a\xff");
+    }
 }

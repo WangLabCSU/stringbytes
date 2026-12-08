@@ -326,4 +326,58 @@ mod tests {
         }
         assert_eq!(value.capacity(), capacity);
     }
+
+    #[test]
+    fn borrow_string_exposes_same_slice() {
+        let source = String::from("étext");
+        let borrowed: &str = std::borrow::Borrow::borrow(&source);
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(borrowed), "étext".as_bytes());
+        assert!(std::ptr::eq(
+            AsBytes::as_bytes(&source),
+            AsBytes::as_bytes(borrowed)
+        ));
+        assert_eq!(crate::AsStr::as_str(borrowed), "étext");
+        assert!(std::ptr::eq(
+            crate::AsStr::as_str(&source),
+            crate::AsStr::as_str(borrowed)
+        ));
+    }
+
+    #[test]
+    fn to_owned_string_preserves_contents() {
+        let source = String::from("étext");
+        let owned: String = ToOwned::to_owned(&source);
+        assert_eq!(AsBytes::as_bytes(&owned), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&owned), "étext");
+    }
+
+    #[test]
+    fn clone_into_string_replaces_contents() {
+        let source = String::from("étext");
+        let mut target: String = String::from("old");
+        ToOwned::clone_into(&source, &mut target);
+        assert_eq!(AsBytes::as_bytes(&target), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        assert_eq!(crate::AsStr::as_str(&target), "étext");
+    }
+
+    #[test]
+    fn into_std_cow_string_preserves_owned_buffer() {
+        let mut source = String::with_capacity(32);
+        source.push_str("étext");
+        let address = AsBytes::as_bytes(&source).as_ptr();
+        assert_eq!(AsBytes::as_bytes(&source), "étext".as_bytes());
+        let capacity = source.capacity();
+        let value: std::borrow::Cow<'_, str> = source.into();
+        assert!(matches!(value, std::borrow::Cow::Owned(_)));
+        assert_eq!(AsBytes::as_bytes(&value), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&value).as_ptr(), address);
+        assert_eq!(crate::AsStr::as_str(&value), "étext");
+        let owned = value.into_owned();
+        assert_eq!(AsBytes::as_bytes(&owned), "étext".as_bytes());
+        assert_eq!(AsBytes::as_bytes(&owned).as_ptr(), address);
+        assert_eq!(owned.capacity(), capacity);
+    }
 }
